@@ -7,8 +7,8 @@ user_check() {
   [[ -n "$SSH_PUBLIC_KEY_PATH" ]] || die "--ssh-key is required (prevents lockout once passwords are disabled)"
   [[ -f "$SSH_PUBLIC_KEY_PATH" ]] || die "SSH key file not found: $SSH_PUBLIC_KEY_PATH"
 
-  # 'ssh-keygen -l' happily fingerprints a PRIVATE key too, so the original
-  # validation would have appended a private key into authorized_keys.
+  # 'ssh-keygen -l' happily fingerprints a PRIVATE key too, so it alone would
+  # let a private key be appended to authorized_keys.
   if grep -q "PRIVATE KEY" "$SSH_PUBLIC_KEY_PATH"; then
     die "$SSH_PUBLIC_KEY_PATH is a PRIVATE key. Pass the .pub file, and remove the private key from this server."
   fi
@@ -24,7 +24,7 @@ user_apply() {
     run adduser --disabled-password --gecos "" "$ADMIN_USER"
     ok "Created user: $ADMIN_USER"
   fi
-  # Also for pre-existing users (the original only did this on creation).
+  # Also for pre-existing users.
   run usermod -aG sudo "$ADMIN_USER"
 
   # Validate the sudoers line BEFORE it lands in /etc/sudoers.d: an invalid

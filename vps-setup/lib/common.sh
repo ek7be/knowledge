@@ -23,9 +23,9 @@ run() {
 #--------------------------------------------------------------------------
 # Prompts
 #
-# The original script used bare 'read -p'. Run through 'curl | bash' that
-# reads the next lines of the SCRIPT as the answer; run from automation it
-# blocks forever. All prompts go through here: --yes answers them, and with
+# Never a bare 'read -p': run through 'curl | bash' it reads the next lines
+# of the SCRIPT as the answer, and run from automation it blocks forever.
+# All prompts go through here: --yes answers them, and with
 # no terminal attached the default is taken (or the run aborts if there is
 # no safe default).
 #--------------------------------------------------------------------------
@@ -70,8 +70,7 @@ backup_once() {
 # write_file <path> <mode> < content
 # Writes stdin to <path> only if the content differs. Returns 0 if the file
 # changed, 1 if it was already identical - so callers restart a service only
-# when needed (the original restarted Docker, and with it every container,
-# on every re-run).
+# when needed (restarting Docker restarts every container).
 write_file() {
   local path="$1" mode="$2" tmp
   tmp="$(mktemp)"
@@ -120,12 +119,11 @@ apt_get() {
 #
 # check <label> <shell-condition-string>
 #
-# The original verify() took "label cmd args..." and callers wrote
+# The condition is ONE string, evaluated in a subshell. With the
+# "label cmd args..." style, a caller writing
 #   verify "label" ss -tln | grep -q ":2222 "
-# where the pipe applies to verify's OUTPUT, not to the command. grep then
-# fails on the "✅ label" text and set -e aborted the whole script at the
-# first such line, every run. Passing the condition as ONE string, evaluated
-# inside a subshell, makes pipelines behave as written.
+# pipes verify's OUTPUT into grep, which then fails on the label text and,
+# under set -e, aborts the whole script.
 #--------------------------------------------------------------------------
 VERIFY_FAILURES=0
 VERIFY_LOG=()

@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # vps-setup - modular hardening for a fresh Ubuntu/Debian VPS, with an
-# optional PaaS (Dokploy, Coolify, or none). Successor of
-# secure-dokploy-setup-v3.sh (3.7.0). See README.md.
+# optional PaaS (Dokploy, Coolify, or none). See README.md.
 set -Eeuo pipefail
 
-VPS_SETUP_VERSION="4.0.0"
+VPS_SETUP_VERSION="1.0.0"
 
 if [[ -z "${VPS_SETUP_BUNDLED:-}" ]]; then
   SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -84,8 +83,6 @@ set_defaults() {
   ASSUME_YES="${ASSUME_YES:-false}"
   DRY_RUN="${DRY_RUN:-false}"
   ONLY=""; SKIP=""; WITH=""
-  # v3 compatibility
-  [[ "${INSTALL_CROWDSEC:-false}" == "true" ]] && WITH="crowdsec"
   return 0
 }
 
@@ -131,7 +128,7 @@ parse_args() {
   while [[ $# -gt 0 ]]; do
     need="$1"
     case "$1" in
-      --ssh-key|--user|--ssh-port|--allowed-ssh-ip|--timezone|--platform|--runtime|--only|--skip|--with|--config|--ufw-mode|--swap-size|--disable-root|--install-crowdsec)
+      --ssh-key|--user|--ssh-port|--allowed-ssh-ip|--timezone|--platform|--runtime|--only|--skip|--with|--config|--ufw-mode|--swap-size)
         [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || die "$need needs a value" ;;
     esac
     case "$1" in
@@ -149,8 +146,6 @@ parse_args() {
       --ufw-mode)         UFW_MODE="$2"; shift 2 ;;
       --swap-size)        SWAP_SIZE="$2"; shift 2 ;;
       --keep-root-password) DISABLE_ROOT=false; shift ;;
-      --disable-root)     DISABLE_ROOT="$2"; shift 2 ;;                    # v3 compat
-      --install-crowdsec) [[ "$2" == "true" ]] && WITH="$WITH crowdsec"; shift 2 ;;  # v3 compat
       --yes|-y)           ASSUME_YES=true; shift ;;
       --dry-run)          DRY_RUN=true; shift ;;
       --list)             LIST_ONLY=true; shift ;;

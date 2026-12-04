@@ -1,8 +1,8 @@
 # vps-setup
 
 Modular hardening for a fresh Ubuntu (22.04/24.04) or Debian VPS, with an
-optional PaaS: **Dokploy**, **Coolify**, or **none**. It replaces
-`secure-dokploy-setup-v3.sh` (3.7.0, one 2,767-line file).
+optional PaaS: **Dokploy**, **Coolify**, or **none**, and a choice of
+container runtime: **Docker**, rootless **Podman**, or none.
 
 ## Quick start
 
@@ -110,75 +110,6 @@ restarts, reboots, auditd loading into the kernel, or the Dokploy and Coolify
 installers, so do the first real run on a throwaway VPS. The Podman module
 has also been run in a systemd-booted Ubuntu 24.04 container, where a rootless
 Quadlet unit served HTTP on port 80.
-
-## Audit of v3 (what 4.0 fixes)
-
-**Critical: the script aborts, locks you out, or leaves the server exposed**
-
-1. **The script never completed.** `verify "label" ss -tln | grep -q ":2222 "`
-   pipes verify's *output* into grep. The grep fails, and `set -e` killed the
-   script at Phase 19 on every run, before the notes file was written. Other
-   checks had the same shape (`ufw status | grep`, `sysctl | grep`). *Reproduced.*
-2. **Password login stayed on for many provider images.** sshd uses the
-   *first* value it reads, and `99-hardening.conf` is read after files like
-   `50-cloud-init.conf` (`PasswordAuthentication yes`). *Reproduced with
-   `sshd -T`.* The fix is `00-hardening.conf`, plus a check of the effective
-   config before restarting.
-3. **The SSH error path could lock you out.** The restore re-enabled
-   `ssh.socket` but left its drop-in, which still listened on the *new* port.
-4. **arm64 hosts aborted at Phase 13.** The audit rules used `open` and `stime`,
-   which do not exist on aarch64 (Hetzner CAX, Oracle Ampere). *Checked with
-   `ausyscall --exact`.*
-5. **`INSTALL_CROWDSEC=true` aborted the run.** install.crowdsec.net only adds
-   the apt repo, so `systemctl enable crowdsec` failed. No bouncer was
-   installed either.
-6. **AppArmor phase could exit silently.** An empty `grep` inside `$(...)`
-   tripped `set -e` when docker-default was not loaded.
-
-**High**
-
-7. `squashfs` was blacklisted, which breaks snaps after a reboot. `udf` was
-   too, and Azure delivers provisioning data on UDF.
-8. A *private* key passed as `--ssh-key` was accepted (`ssh-keygen -l` reads
-   both) and appended to authorized_keys. *Reproduced.*
-9. If authorized_keys lacked a final newline, the new key was glued onto the
-   last line, breaking both keys. *Reproduced.*
-10. Bare `read -p` prompts. Under `curl | bash` they consume the script's
-    own lines, and in automation they hang.
-11. `apt full-upgrade` without `noninteractive`/`confold` can stop at a dpkg
-    conffile prompt.
-12. sysctl: `got=$(sysctl -n <missing key>)` aborted the run, as did any
-    unrelated bad file under `sysctl --system` (common on LXC VPSes).
-13. On a re-run, `aideinit` stops at an overwrite prompt.
-14. Coolify cannot work with `PermitRootLogin no` and `AllowUsers <admin>`.
-
-**Medium**
-
-15. Docker CE auto-updates were enabled. Each upgrade restarts every
-    container, and Engine 29 raised the minimum API version, which broke older
-    Traefik builds. Docker updates are now opt-in.
-16. `/swapfile` was added to fstab even when swap came from a partition or
-    zram, leaving a failing unit at every boot.
-17. The AIDE baseline was taken *before* Dokploy was installed, so the first
-    report was all expected changes. It also ran its own daily job next to
-    Ubuntu's `dailyaidecheck`, and a weekly full rescan.
-18. Audit rules: unscoped `setuid/setgid/capset` (noisy on a Docker host,
-    which contradicted the script's own comment), and a no-op
-    `-w /var/run/docker.sock/` watch.
-19. `daemon.json` was overwritten (dropping keys Coolify adds) and Docker was
-    restarted on every re-run, restarting all containers.
-20. Re-running on a host installed via get.docker.com caused an apt
-    `Signed-By` conflict.
-21. Fifteen `cmd | grep -q` sites under `pipefail`: if grep exits early, cmd
-    can die of SIGPIPE and the result flips (shellcheck SC2337).
-22. Smaller issues: an existing admin user was not added to `sudo`. Sudoers
-    was written into place before validation. Fail2ban ignored IPv6 admin IPs.
-    DOCKER-USER had no IPv6 equivalent. Root wrote predictable `/tmp` files. A
-    flag missing its value failed with "unbound variable".
-23. Notes inaccuracies. "`ss` should show 127.0.0.1:3000 only" is false
-    (Docker binds 0.0.0.0). "Immutable audit configuration" had been removed.
-    `aa-enforce /etc/apparmor.d/docker-default` points to a file that does not
-    exist.
 
 ## Known limits
 

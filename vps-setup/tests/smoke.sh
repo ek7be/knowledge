@@ -34,7 +34,7 @@ SELECTED="base user ssh firewall"; module_selected() { [[ " $SELECTED " == *" $1
 BACKUP_DIR="$(mktemp -d)"; DRY_RUN=false; ASSUME_YES=true
 ADMIN_USER=deployadmin; SSH_PORT=2222; ALLOWED_SSH_IP=""; DISABLE_ROOT=true
 
-echo "== check() helper (the v3 Phase 19 bug)"
+echo "== check() helper"
 t "pipeline inside check is evaluated as written" "VERIFY_FAILURES=0; check x 'printf \"a:2222 \" | grep -q \":2222 \"'; [[ \$VERIFY_FAILURES == 0 ]]"
 t "failing check counts, does not abort"          "VERIFY_FAILURES=0; check x 'false'; [[ \$VERIFY_FAILURES == 1 ]]"
 
@@ -46,7 +46,7 @@ ssh_render_config >/etc/ssh/sshd_config.d/00-hardening.conf
 t "rendered config passes sshd -t"                "sshd -t"
 t "00- file beats provider 50-cloud-init (pw off)" "sshd -T -C user=deployadmin,host=x,addr=1.2.3.4 | grep -qx 'passwordauthentication no'"
 mv /etc/ssh/sshd_config.d/00-hardening.conf /etc/ssh/sshd_config.d/99-hardening.conf
-t "v3's 99- file LOSES to 50-cloud-init (bug)"    "sshd -T -C user=deployadmin,host=x,addr=1.2.3.4 | grep -qx 'passwordauthentication yes'"
+t "a 99- drop-in would LOSE to 50-cloud-init"       "sshd -T -C user=deployadmin,host=x,addr=1.2.3.4 | grep -qx 'passwordauthentication yes'"
 rm -f /etc/ssh/sshd_config.d/99-hardening.conf /etc/ssh/sshd_config.d/50-cloud-init.conf
 SSH_ROOT_FROM_CIDRS="10.0.0.0/8 172.16.0.0/12" ssh_render_config >/etc/ssh/sshd_config.d/00-hardening.conf
 t "coolify: root allowed from docker range"       "sshd -T -C user=root,host=x,addr=10.0.3.4 | grep -qx 'permitrootlogin without-password'"
@@ -84,7 +84,7 @@ t "aarch64: no 'open'/'stime' syscalls"           "! grep -qE -- '-S (open|stime
 t "aarch64: every syscall known to ausyscall"     "for s in \$(grep -oE -- '-S [a-z_]+' /tmp/a64.rules | awk '{print \$2}' | sort -u); do ausyscall aarch64 \$s --exact >/dev/null || { echo unknown \$s; exit 1; }; done"
 t "x86_64: b64 syscalls known"                    "for s in \$(grep 'arch=b64' /tmp/x64.rules | grep -oE -- '-S [a-z_]+' | awk '{print \$2}' | sort -u); do ausyscall x86_64 \$s --exact >/dev/null || { echo unknown \$s; exit 1; }; done"
 t "x86_64: b32 syscalls known"                    "for s in \$(grep 'arch=b32' /tmp/x64.rules | grep -oE -- '-S [a-z_]+' | awk '{print \$2}' | sort -u); do ausyscall i386 \$s --exact >/dev/null || { echo unknown \$s; exit 1; }; done"
-t "v3 rules would fail on aarch64 ('open')"       "! ausyscall aarch64 open --exact"
+t "aarch64 really lacks 'open' (why rules differ)"    "! ausyscall aarch64 open --exact"
 
 echo "== ufw + DOCKER-USER (real iptables)"
 EXT_IF="$(ip -4 route show default | awk '{print $5; exit}')"

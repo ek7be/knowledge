@@ -19,7 +19,7 @@ fail2ban_apply() {
   if [[ -n "$ALLOWED_SSH_IP" ]]; then
     ignore+=" $ALLOWED_SSH_IP"
   elif [[ -n "$ADMIN_CLIENT_IP" ]] && valid_ip "$ADMIN_CLIENT_IP"; then
-    ignore+=" $ADMIN_CLIENT_IP"     # IPv4 or IPv6 (the original ignored v6 clients)
+    ignore+=" $ADMIN_CLIENT_IP"     # IPv4 or IPv6
     info "Your current IP ($ADMIN_CLIENT_IP) is excluded from bans"
   fi
 
@@ -115,15 +115,15 @@ sysctl_apply() {
   sysctl_render | write_file "$SYSCTL_FILE" 0644 || true
   [[ "${DRY_RUN:-false}" == "true" ]] && return 0
 
-  # Superseded v3 file (it always forced ip_forward=1).
+  # Legacy sysctl file that always forced ip_forward=1.
   if [[ -f /etc/sysctl.d/99-hardening.conf ]] && grep -q 'Docker networking (REQUIRED' /etc/sysctl.d/99-hardening.conf; then
     backup_once /etc/sysctl.d/99-hardening.conf
     rm -f /etc/sysctl.d/99-hardening.conf
-    info "Removed v3 sysctl file /etc/sysctl.d/99-hardening.conf"
+    info "Removed legacy sysctl file /etc/sysctl.d/99-hardening.conf"
   fi
 
   # Apply only our file. 'sysctl --system' exits non-zero if ANY file on the
-  # host has an unsupported key, and the original then aborted the whole run.
+  # host has an unsupported key, which must not abort the whole run.
   local log="$BACKUP_DIR/sysctl-apply.log"
   sysctl -p "$SYSCTL_FILE" >"$log" 2>&1 || warn "some sysctl keys were rejected - see $log"
   # NOTE: unprivileged_bpf_disabled=1 is sticky until reboot; 1 is still "disabled".
@@ -174,9 +174,9 @@ swap_apply() {
     swapon /swapfile
     ok "/swapfile ($SWAP_SIZE) enabled"
   fi
-  # Only persist /swapfile if it is what we are actually swapping on. The
-  # original appended it to fstab even when swap came from a partition or
-  # zram, leaving a failing swap unit at every boot.
+  # Only persist /swapfile if it is what we are actually swapping on. If swap
+  # comes from a partition or zram, a /swapfile fstab line would leave a
+  # failing swap unit at every boot.
   [[ "${DRY_RUN:-false}" == "true" ]] && return 0
   if grep -qx /swapfile <<<"$(swapon --show=NAME --noheadings 2>/dev/null || true)" && ! grep -qE '^/swapfile[[:space:]]' /etc/fstab; then
     backup_once /etc/fstab
@@ -193,7 +193,7 @@ swap_verify() {
 #==========================================================================
 # fs-blacklist
 #==========================================================================
-# squashfs and udf were removed from the original list: Ubuntu snaps ARE
+# squashfs and udf are deliberately NOT listed: Ubuntu snaps ARE
 # squashfs images (snapd, lxd and some provider agents stop working after
 # reboot), and Azure delivers provisioning data on a UDF volume.
 fs_blacklist_check() {
@@ -208,11 +208,11 @@ fs_blacklist_apply() {
     echo "# Managed by vps-setup (fs-blacklist module)"
     for m in $FS_BLACKLIST; do printf 'install %s /bin/false\nblacklist %s\n' "$m" "$m"; done
   } | write_file /etc/modprobe.d/vps-setup-fs-blacklist.conf 0644 || true
-  # Migrate the v3 file, which also blocked squashfs/udf.
-  if [[ -f /etc/modprobe.d/disable-filesystems.conf ]] && grep -q 'secure-dokploy\|squashfs' /etc/modprobe.d/disable-filesystems.conf; then
+  # Remove a legacy blacklist that also blocked squashfs/udf.
+  if [[ -f /etc/modprobe.d/disable-filesystems.conf ]] && grep -q 'squashfs' /etc/modprobe.d/disable-filesystems.conf; then
     backup_once /etc/modprobe.d/disable-filesystems.conf
     run rm -f /etc/modprobe.d/disable-filesystems.conf
-    info "Removed v3 blacklist (it disabled squashfs, which breaks snaps)"
+    info "Removed legacy blacklist (it disabled squashfs, which breaks snaps)"
   fi
   ok "Blacklisted: $FS_BLACKLIST"
 }

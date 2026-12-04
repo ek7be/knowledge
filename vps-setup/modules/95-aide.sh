@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # aide: file integrity monitoring. Runs LAST so the baseline already contains
-# the platform - the original initialised AIDE before Dokploy was installed,
-# so the first daily report was guaranteed to be a wall of expected changes.
+# the platform; a baseline taken before the PaaS install would make the first
+# daily report a wall of expected changes.
 
 AIDE_EXCLUDES_FILE=/etc/aide/aide.conf.d/99_vps_setup_excludes
 
@@ -23,7 +23,7 @@ aide_apply() {
   run apt_get install aide
   [[ "${DRY_RUN:-false}" == "true" ]] && { aide_render_excludes | sed 's/^/   [dry-run] /'; return 0; }
 
-  rm -f /etc/aide/aide.conf.d/99-docker-noise        # v3 file
+  rm -f /etc/aide/aide.conf.d/99-docker-noise        # legacy file name
   aide_render_excludes | write_file "$AIDE_EXCLUDES_FILE" 0644 || true
 
   # 'aide --config-check' can exit 0 while printing an error, so read the
@@ -54,8 +54,8 @@ aide_apply() {
   else
     warn "No packaged daily AIDE check found - schedule 'aide --check' yourself"
   fi
-  # Remove the v3 duplicates and its weekly job (which re-ran a full scan to
-  # produce databases nobody applied).
+  # Remove legacy duplicate daily/weekly jobs (the weekly one re-ran a full
+  # scan to produce databases nobody applied).
   rm -f /etc/cron.daily/aide-check /etc/cron.weekly/aide-update
   ok "AIDE baseline ready. After a reviewed change:  aide --update && mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db"
 }

@@ -9,9 +9,9 @@ audit_check() {
   return 0
 }
 
-# Rules are generated per architecture. The original hardcoded x86 syscalls:
-# on arm64 (Hetzner CAX, Oracle Ampere...) there is no 'open' syscall and no
-# 'stime', auditctl rejects the file, and the script exited at this phase.
+# Rules are generated per architecture: arm64 (Hetzner CAX, Oracle Ampere...)
+# has no 'open' or 'stime' syscall, and auditctl rejects a file that names
+# them.
 audit_render() {
   local arches=(b64) a sc_open="-S openat" bin
   [[ "$ARCH" == "x86_64" ]] && arches+=(b32)
@@ -56,7 +56,7 @@ audit_apply() {
   section "📊 audit: auditd rules"
   run apt_get install auditd
   [[ "${DRY_RUN:-false}" == "true" ]] && { audit_render | sed 's/^/   [dry-run] /'; return 0; }
-  # Remove the v3 file (it contained the arm64-incompatible and no-op rules).
+  # Remove a legacy rules file (arm64-incompatible and no-op rules).
   rm -f /etc/audit/rules.d/99-security.rules
   audit_render | write_file "$AUDIT_RULES" 0640 || true
   systemctl enable --now auditd >/dev/null 2>&1 || true
@@ -91,8 +91,8 @@ apparmor_apply() {
   fi
   ok "AppArmor enabled"
   # docker-ce compiles 'docker-default' into dockerd; there is no file in
-  # /etc/apparmor.d to manage. Just report. ('|| true': in the original an
-  # empty grep here tripped set -e and silently ended the script.)
+  # /etc/apparmor.d to manage. Just report. (Output is captured first: an
+  # empty grep inside $(...) would trip set -e and silently end the script.)
   local status
   status="$(aa-status 2>/dev/null || true)"
   if grep -qE '^[[:space:]]*docker-default' <<<"$status"; then

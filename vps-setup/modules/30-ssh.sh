@@ -7,10 +7,10 @@
 SSHD_CONFIG="/etc/ssh/sshd_config"
 # '00-' and not '99-': sshd keeps the FIRST value it reads for each keyword,
 # and drop-ins are read in lexical order. Provider images ship files such as
-# 50-cloud-init.conf with 'PasswordAuthentication yes', which beat a 99- file,
-# so the original left password login ON on those images.
+# 50-cloud-init.conf with 'PasswordAuthentication yes', which would beat a
+# 99- file and leave password login ON.
 SSHD_HARDENING="/etc/ssh/sshd_config.d/00-hardening.conf"
-SSHD_LEGACY_HARDENING="/etc/ssh/sshd_config.d/99-hardening.conf"
+SSHD_LEGACY_HARDENING="/etc/ssh/sshd_config.d/99-hardening.conf"   # legacy name, removed on apply
 SSH_SOCKET_DROPIN="/etc/systemd/system/ssh.socket.d/port.conf"
 
 ssh_unit() {
@@ -94,9 +94,9 @@ ssh_restore_and_die() {
   [[ -f "$BACKUP_DIR/etc__ssh__sshd_config.d__99-hardening.conf" ]] && cp -a "$BACKUP_DIR/etc__ssh__sshd_config.d__99-hardening.conf" "$SSHD_LEGACY_HARDENING"
   systemctl daemon-reload
   if [[ -f "$BACKUP_DIR/ssh.socket.was-active" ]]; then
-    # The original re-enabled the socket while its port drop-in still said
-    # $SSH_PORT, so the "restored" sshd listened on the NEW port: a lockout
-    # on the error path. The drop-in is removed above.
+    # The port drop-in is removed above: re-enabling the socket while it
+    # still said $SSH_PORT would make the "restored" sshd listen on the NEW
+    # port - a lockout on the error path.
     systemctl unmask ssh.socket || true
     systemctl stop "$(ssh_unit)" || true
     systemctl enable --now ssh.socket || true
