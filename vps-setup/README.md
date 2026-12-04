@@ -88,6 +88,8 @@ DNATs like Docker and bypasses UFW.
 To add a platform, create `platforms/<name>.sh` with
 `platform_<name>_configure/_installed/_install/_verify/_notes`. Nothing else
 changes, because `--platform` lists the platforms by scanning for those functions.
+For `maintain`, also define `_healthy`, `_backup <dir>` and `_upgrade`
+(optionally `_preflight`).
 
 ### Module contract
 
@@ -97,10 +99,38 @@ lines). Writes go through `write_file`, which backs the file up, writes only on
 change and reports whether it changed. That is how Docker and sshd restart only
 when needed.
 
+## Maintenance
+
+`auto-updates` installs **security** updates daily, and nothing else. Run
+`maintain` monthly, after taking a snapshot in your provider's console, for
+everything it leaves out:
+
+```bash
+sudo ./setup.sh maintain --dry-run                       # what is pending
+sudo ./setup.sh maintain                                 # OS only, Docker held
+sudo ./setup.sh maintain --platform-upgrade --docker     # the full routine
+```
+
+| step | what it does |
+|---|---|
+| backup | dumps the Coolify/Dokploy database and config to `/root/vps-maintain-*/` (the panel only, not your apps' volumes; copy it off the server) |
+| OS | `apt full-upgrade` across all repos, including non-security updates and CrowdSec. Docker CE is held unless you pass `--docker` |
+| platform | `--platform-upgrade` re-runs the platform's installer (Coolify: `install.sh`; Dokploy: `install.sh update`), with the same hash check as at install, then waits until it is healthy |
+| Docker | `--docker` upgrades Docker CE **after** the platform, so a failure is easy to pin on one step. A major version change asks first |
+| check | every container that was running is running again, and the hardening checks (`sshd -T`, UFW, DOCKER-USER, daemon.json and so on) still pass |
+| AIDE | refreshes the baseline so the daily report shows only new changes. The diff it absorbed is kept in `aide-update.log`. Skipped if any check failed |
+| reboot | if a reboot is required, asks (or `--reboot` / `--no-reboot`) |
+
+It reads `/etc/vps-setup/state.env`, which `setup.sh` writes. On a server
+set up before that file existed, pass `--config`. Set `NOTIFY_URL` (for
+example an [ntfy](https://ntfy.sh) topic) to have the result POSTed to you.
+Turn off Coolify's own Auto Update (Settings), so that upgrades go through
+this routine; `maintain` warns while it is on.
+
 ## Testing
 
 ```bash
-tests/run.sh          # shellcheck + 53 smoke tests in an Ubuntu 24.04 container
+tests/run.sh          # shellcheck + 64 smoke tests in an Ubuntu 24.04 container
 tests/run.sh 22.04
 ```
 

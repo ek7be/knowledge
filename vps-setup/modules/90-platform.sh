@@ -54,7 +54,7 @@ platform_apply() {
   [[ "${DRY_RUN:-false}" == "true" ]] && { info "[dry-run] would block $PANEL_PORTS and run the $PLATFORM installer"; return 0; }
   [[ -n "$PANEL_PORTS" ]] && platform_block_panel_ports
   if platform_call installed; then
-    ok "$PLATFORM already installed - skipping installer (upgrade from its own UI/CLI)"
+    ok "$PLATFORM already installed - skipping installer (upgrade: setup.sh maintain --platform-upgrade)"
   else
     platform_call install
   fi

@@ -455,14 +455,37 @@ AIDE baseline so the daily report stays meaningful:
 sudo aide --update && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db
 ```
 
-**Docker upgrades** are deliberately manual, because an upgrade restarts
-every container:
+**Monthly maintenance.** Security updates install themselves every day, but
+the rest does not: non-security updates, CrowdSec, Docker, the platform, and
+the reboot that loads a new kernel. Once a month, at a quiet hour:
 
-```bash
-sudo apt-get update && sudo apt-get install --only-upgrade docker-ce docker-ce-cli containerd.io
-```
+1. Take a snapshot of the server in your provider's console. This is your
+   only full rollback.
+2. Read the release notes of your platform
+   ([Coolify](https://github.com/coollabsio/coolify/releases),
+   [Dokploy](https://github.com/Dokploy/dokploy/releases)), and check that it
+   supports the Docker version you are about to get.
+3. See what is pending:
+   ```bash
+   sudo ./vps-setup.sh maintain --dry-run
+   ```
+4. Run the full routine:
+   ```bash
+   sudo ./vps-setup.sh maintain --platform-upgrade --docker
+   ```
+   It backs up the panel, upgrades the OS, then the platform, then Docker,
+   checks that every container came back and the hardening still holds,
+   refreshes the AIDE baseline and offers a reboot. Leave out
+   `--platform-upgrade` or `--docker` to skip those parts.
+5. Copy the panel backup it printed (`/root/vps-maintain-*/`) off the server.
 
-Do this in a quiet hour, and check your platform's release notes first.
+Use the `vps-setup.sh` you built from the **current** sources. If you pinned
+installer hashes (Step 12) and the platform has released a new installer,
+the upgrade stops with a hash mismatch. Review the new installer, then update
+the hash in your config.
+
+If you use Coolify, turn off its own Auto Update (Settings), so it is only
+upgraded by this routine, after a snapshot.
 
 ## Troubleshooting
 

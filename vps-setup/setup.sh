@@ -80,6 +80,7 @@ set_defaults() {
   DOKPLOY_EXPECTED_HASH="${DOKPLOY_EXPECTED_HASH:-}"
   COOLIFY_EXPECTED_HASH="${COOLIFY_EXPECTED_HASH:-}"
   CROWDSEC_EXPECTED_HASH="${CROWDSEC_EXPECTED_HASH:-}"
+  NOTIFY_URL="${NOTIFY_URL:-}"                    # maintain: POST the result here
   ASSUME_YES="${ASSUME_YES:-false}"
   DRY_RUN="${DRY_RUN:-false}"
   ONLY=""; SKIP=""; WITH=""
@@ -91,6 +92,7 @@ usage() {
 vps-setup $VPS_SETUP_VERSION - harden a fresh Ubuntu/Debian VPS and install a PaaS
 
 Usage: sudo ./setup.sh --ssh-key /root/id_ed25519.pub [options]
+       sudo ./setup.sh maintain [options]      periodic upgrade (see: maintain --help)
 
 Identity & access
   --ssh-key PATH          public key for the admin user (required by 'user')
@@ -120,6 +122,7 @@ Examples
   sudo ./setup.sh --ssh-key ~/key.pub --platform coolify
   sudo ./setup.sh --ssh-key ~/key.pub --platform none --skip aide,audit
   sudo ./setup.sh --only firewall,docker-firewall --ufw-mode keep  # re-apply firewall only
+  sudo ./setup.sh maintain --platform-upgrade --docker            # monthly upgrade
 EOF
 }
 
@@ -262,6 +265,7 @@ write_notes() {
 }
 
 main() {
+  if [[ "${1:-}" == maintain ]]; then shift; maintain_main "$@"; fi
   LIST_ONLY=false
   set_defaults
   load_config "$@"
@@ -319,6 +323,7 @@ main() {
   [[ -z "${failed// }" ]] && printf '  ✅ no failed systemd units\n' || printf '  ⚠️  failed systemd units (review): %s\n' "$failed"
 
   write_notes
+  write_state
   echo
   if (( VERIFY_FAILURES == 0 )); then
     ok "ALL CHECKS PASSED"
@@ -329,6 +334,7 @@ main() {
   echo "Notes: /root/VPS_SETUP_NOTES.txt    Backups/log: $BACKUP_DIR"
   echo "⚠️  Test in a NEW terminal now:  ssh -p $SSH_PORT $ADMIN_USER@SERVER_IP"
   [[ -f /var/run/reboot-required ]] && echo "🔁 Reboot required to load the new kernel/libraries."
+  echo "Monthly upkeep:  sudo ./setup.sh maintain --platform-upgrade --docker   (see --help)"
   exit $(( VERIFY_FAILURES > 0 ? 1 : 0 ))
 }
 

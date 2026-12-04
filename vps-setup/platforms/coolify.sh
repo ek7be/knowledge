@@ -38,3 +38,39 @@ Root SSH is allowed key-only and only from: $SSH_ROOT_FROM_CIDRS
 For production, set an instance domain in Settings so the panel is served via the proxy on 443.
 EOF
 }
+
+#--- maintenance hooks (setup.sh maintain) ---------------------------------
+
+platform_coolify_healthy() {
+  local s
+  s="$(docker inspect -f '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' coolify 2>/dev/null || true)"
+  [[ "$s" == "true healthy" || "$s" == "true none" ]]
+}
+
+# The panel's own state: .env (APP_KEY decrypts every stored secret - lose
+# it and the database backup is useless), its SSH keys, and its database.
+# Your applications' volumes are NOT included.
+platform_coolify_backup() {
+  local dir="$1" envf=/data/coolify/source/.env user=coolify db=coolify
+  tar -C / -czf "$dir/coolify-files.tgz" data/coolify/source data/coolify/ssh
+  if [[ -r "$envf" ]]; then
+    user="$(sed -n 's/^DB_USERNAME=//p' "$envf" | tail -1)"; user="${user:-coolify}"
+    db="$(sed -n 's/^DB_DATABASE=//p' "$envf" | tail -1)"; db="${db:-coolify}"
+  fi
+  docker exec coolify-db pg_dump -U "$user" -d "$db" --format=custom >"$dir/coolify-db.dump"
+  [[ -s "$dir/coolify-db.dump" ]] || die "Coolify database dump is empty"
+}
+
+# Coolify's documented manual upgrade is re-running its installer.
+platform_coolify_upgrade() {
+  run_installer coolify https://cdn.coollabs.io/coolify/install.sh "${COOLIFY_EXPECTED_HASH:-}"
+}
+
+# Coolify upgrades ITSELF by default (Settings -> Auto Update). That bypasses
+# the snapshot/backup routine, so say so when it is on.
+platform_coolify_preflight() {
+  local on
+  on="$(docker exec coolify-db psql -U coolify -d coolify -tAc 'select is_auto_update_enabled from instance_settings limit 1' 2>/dev/null || true)"
+  [[ "$on" == t* ]] && warn "Coolify auto-update is ON: it upgrades itself without a snapshot. Turn it off in Settings -> Auto Update."
+  return 0
+}

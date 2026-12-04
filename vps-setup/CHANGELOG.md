@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- `setup.sh maintain`: the monthly upgrade routine. It backs up the
+  Coolify/Dokploy panel, runs a full OS upgrade with Docker held, and can
+  upgrade the platform (`--platform-upgrade`) and then Docker (`--docker`).
+  Afterwards it checks that containers came back, re-runs the hardening
+  checks, refreshes the AIDE baseline and offers a reboot. `NOTIFY_URL`
+  POSTs the result.
+- `setup.sh` records what it applied in `/etc/vps-setup/state.env` for
+  `maintain`.
+- Platform hooks `_healthy`, `_backup`, `_upgrade` and `_preflight` (Coolify
+  warns while its self-updater is on).
+
 ## 1.0.0
 
 - Modular layout: `lib/`, `modules/`, `platforms/`, bundled into one file by

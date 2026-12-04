@@ -110,6 +110,20 @@ t "runtime none dry-run completes" "./setup.sh --ssh-key /tmp/k.pub --runtime no
 t "preflight refuses audit in a container"  "! ./setup.sh --ssh-key /tmp/k.pub --dry-run --yes"
 t "dry-run left sshd untouched" "[[ ! -e /etc/ssh/sshd_config.d/00-hardening.conf ]]"
 
+echo "== maintain"
+t "maintain --help"                          "./setup.sh maintain --help | grep -q 'platform-upgrade'"
+t "maintain rejects unknown option"          "! ./setup.sh maintain --frobnicate"
+t "maintain dry-run completes"               "./setup.sh maintain --dry-run --yes | grep -q 'Dry run complete'"
+t "bundled maintain dry-run completes"       "dist/vps-setup.sh maintain --dry-run --yes | grep -q 'Dry run complete'"
+t "maintain dry-run left no run directory"   "! ls -d /root/vps-maintain-* 2>/dev/null"
+t "--platform-upgrade refused without a PaaS" "! ./setup.sh maintain --platform-upgrade --dry-run --yes"
+t "--docker refused without docker-ce"       "! ./setup.sh maintain --docker --dry-run --yes"
+t "deb_major parses epoch + suffix"          "[[ \$(deb_major '5:29.1.2-1~ubuntu.24.04~noble') == 29 ]]"
+VPS_STATE_FILE=/tmp/st/state.env
+t "state: partial run keeps earlier modules" "SELECTED='base ssh aide'; write_state && SELECTED='base firewall'; write_state && grep -q '^SELECTED=.*ssh' \$VPS_STATE_FILE && grep -q '^SELECTED=.*firewall' \$VPS_STATE_FILE"
+t "state: file is root-only"                 "[[ \$(stat -c %a \$VPS_STATE_FILE) == 600 ]]"
+t "state: group-writable file refused"       "chmod 620 \$VPS_STATE_FILE; ! ( load_state ); chmod 600 \$VPS_STATE_FILE"
+
 echo
 echo "== $PASS passed, $FAIL failed"
 exit $(( FAIL > 0 ))
