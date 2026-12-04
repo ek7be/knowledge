@@ -14,6 +14,8 @@ ssh root@SERVER
 ./vps-setup.sh --ssh-key /root/id_ed25519.pub              # Dokploy (default)
 ./vps-setup.sh --ssh-key /root/id_ed25519.pub --platform coolify
 ./vps-setup.sh --ssh-key /root/id_ed25519.pub --platform none --skip aide
+./vps-setup.sh --ssh-key /root/id_ed25519.pub --runtime podman      # rootless Podman, no Docker
+./vps-setup.sh --ssh-key /root/id_ed25519.pub --runtime none        # no containers at all
 ```
 
 New to this? Follow the step-by-step [SETUP-GUIDE.md](SETUP-GUIDE.md).
@@ -35,13 +37,14 @@ They run in this order. `--only`, `--skip` and `--with` take comma lists.
 | user | admin user, NOPASSWD sudo, appends SSH key | on |
 | ssh | key-only, custom port, `00-hardening.conf`, ssh.socket masked | on |
 | firewall | UFW deny-in, SSH (limit / IP-restricted), 80/443 | on |
-| docker-firewall | DOCKER-USER default-deny: only `PUBLIC_CONTAINER_PORTS` reach containers | on |
+| docker-firewall | DOCKER-USER default-deny: only `PUBLIC_CONTAINER_PORTS` reach containers | with `--runtime docker` |
 | fail2ban | sshd jail, your current IP whitelisted | on |
 | sysctl | network/kernel hardening, `ip_forward=1` | on |
 | swap | swapfile if no swap exists | on |
 | fs-blacklist | cramfs, freevxfs, jffs2, hfs, hfsplus | on |
 | auto-updates | unattended security upgrades (Docker CE opt-in) | on |
-| docker | Docker CE, merged daemon.json (log rotation, no-new-privileges) | on |
+| docker | Docker CE, merged daemon.json (log rotation, no-new-privileges) | with `--runtime docker` |
+| podman | rootless Podman + Quadlet for the admin user, linger, subuids | with `--runtime podman` |
 | audit | auditd rules generated for the CPU architecture | on |
 | apparmor | enable + check Docker's profile | on |
 | crowdsec | agent + iptables bouncer | **off** (`--with crowdsec`) |
@@ -53,6 +56,25 @@ module and changes nothing if any fail. It then **applies** the modules. Last
 it **verifies** the *effective* state, such as `sshd -T` and the live
 `iptables`, and records the result in `/root/VPS_SETUP_NOTES.txt`. The original
 of every file changed is in `/root/vps-setup-backup-*/`, along with a full log.
+
+### Container runtime
+
+`--runtime` picks what runs containers. The default is `docker`.
+
+| | `docker` (default) | `podman` | `none` |
+|---|---|---|---|
+| Use with | Dokploy, Coolify, or `--platform none` | `--platform none` (the default here) | `--platform none` (the default here) |
+| Daemon | root `dockerd`; the docker group is root-equivalent | none; containers run as the admin user | – |
+| Published ports | bypass UFW, so the `docker-firewall` module filters them | a user-space listener, so plain UFW rules apply | – |
+| `ip_forward` | on (Docker needs it) | off, unless something else sets it | off, unless something else sets it |
+| Long-running services | compose / Swarm / the PaaS | Quadlet units in `~/.config/containers/systemd/` | – |
+| Needs | any supported release | Ubuntu 24.04+ or Debian 13+ (Podman ≥ 4.4) | – |
+
+Dokploy (Swarm) and Coolify drive Docker Engine directly, so they refuse any
+other runtime. Rootless Podman lets containers bind 80/443 because the script
+sets `PODMAN_UNPRIVILEGED_PORT_START=80`. Set it to `1024` to keep the classic
+privileged-port boundary. Never use `sudo podman run -p`: rootful Podman
+DNATs like Docker and bypasses UFW.
 
 ### Platforms
 
@@ -78,14 +100,16 @@ when needed.
 ## Testing
 
 ```bash
-tests/run.sh          # shellcheck + 38 smoke tests in an Ubuntu 24.04 container
+tests/run.sh          # shellcheck + 53 smoke tests in an Ubuntu 24.04 container
 tests/run.sh 22.04
 ```
 
 These tests drive real `sshd -t/-T`, ufw/iptables (DOCKER-USER), visudo,
 adduser and the auditd syscall tables. Containers cannot cover systemd
 restarts, reboots, auditd loading into the kernel, or the Dokploy and Coolify
-installers, so do the first real run on a throwaway VPS.
+installers, so do the first real run on a throwaway VPS. The Podman module
+has also been run in a systemd-booted Ubuntu 24.04 container, where a rootless
+Quadlet unit served HTTP on port 80.
 
 ## Audit of v3 (what 4.0 fixes)
 

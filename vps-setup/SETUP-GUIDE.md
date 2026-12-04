@@ -30,6 +30,8 @@ panel is open to anyone who finds it.
   - AppArmor
   - an AIDE file-integrity baseline
 - **Platform:** Docker CE plus your choice of Dokploy, Coolify, or nothing.
+  Without a PaaS you can use rootless **Podman** instead of Docker, or no
+  container runtime at all (see [Without Docker](#without-docker-podman-or-no-containers)).
   Its admin panel port is blocked *before* the installer runs, and you reach
   it through an SSH tunnel.
 - **Proof:** at the end the script checks the *effective* state and writes a
@@ -56,6 +58,7 @@ Choose these values now, because you will use them throughout:
 | Admin username | `deployadmin` | Lowercase. Not `root`. |
 | SSH port | `2222` | 1024–65535. Anything not used by another service. |
 | Platform | `dokploy` | `dokploy`, `coolify` or `none` |
+| Runtime | `docker` | `docker`, `podman` or `none`. Dokploy and Coolify need `docker`. |
 | Your IP (optional) | `203.0.113.7` | Only if it is static. It limits SSH to that address. |
 
 ## Step 1: Create an SSH key on your computer
@@ -315,6 +318,8 @@ Everything is on by default except CrowdSec. Some common adjustments:
 | To re-apply only the firewall later | `--only firewall,docker-firewall --ufw-mode keep` |
 | A public container port beyond 80/443 | `PUBLIC_CONTAINER_PORTS="80 443 8443"` in a config file |
 | Images that need `sudo` or setuid inside the container | `DOCKER_NO_NEW_PRIVILEGES=false` |
+| Containers without Docker (rootless) | `--runtime podman` |
+| No containers at all | `--runtime none` |
 | Unattended kernel reboots | `AUTO_REBOOT=true` and `AUTO_REBOOT_TIME=04:00` |
 
 Instead of a long command line, keep your settings in a file:
@@ -332,6 +337,92 @@ chmod 600 /root/my-server.env
 ```bash
 ./vps-setup.sh --config /root/my-server.env
 ```
+
+## Without Docker: Podman or no containers
+
+Dokploy and Coolify are built on Docker, so they need it. If you don't want
+a PaaS, you have two other options.
+
+### Rootless Podman
+
+Rootless Podman needs Ubuntu 24.04+ or Debian 13+. Replace Step 7's command with:
+
+```bash
+./vps-setup.sh --ssh-key /root/vps_admin.pub --runtime podman
+```
+
+The platform defaults to `none`. Compared with Docker:
+
+- **No root daemon.** Containers run under your admin user, so a container
+  escape lands in an unprivileged account. With Docker, the `docker` group is
+  root-equivalent.
+- **The firewall just works.** Published ports are held by a user-space
+  listener, so ordinary `ufw allow` rules decide what is reachable. You do not
+  need the DOCKER-USER workaround.
+- **Containers are systemd services.** You write a small unit file and
+  systemd starts it at boot, restarts it and logs to the journal.
+- **No IP forwarding.** The host is not turned into a router.
+
+Run your first service as the admin user, without sudo. Create
+`~/.config/containers/systemd/web.container`:
+
+```ini
+[Container]
+Image=docker.io/library/caddy:2
+PublishPort=80:80
+PublishPort=443:443
+Label=io.containers.autoupdate=registry
+
+[Install]
+WantedBy=default.target
+```
+
+Then load and start it:
+
+```bash
+systemctl --user daemon-reload
+```
+```bash
+systemctl --user start web
+```
+
+Check its status and logs:
+
+```bash
+systemctl --user status web
+```
+```bash
+journalctl --user -u web -f
+```
+
+It starts at boot even when nobody is logged in, because the script enables
+"linger" for the admin user. Containers with the `autoupdate` label are
+updated weekly by `podman-auto-update.timer`.
+
+Things to know:
+
+- **Never run `sudo podman run -p …`.** Rootful Podman publishes ports the
+  way Docker does, bypassing UFW.
+- **Opening an extra port** is ordinary UFW:
+  ```bash
+  sudo ufw allow 8443/tcp
+  ```
+- **Binding 80/443.** Rootless containers can bind 80/443 because the script
+  sets `net.ipv4.ip_unprivileged_port_start=80`. That applies to every local
+  user. Set `PODMAN_UNPRIVILEGED_PORT_START=1024` if you'd rather put the
+  proxy elsewhere.
+- **Compose files.** If you prefer them, install `podman-compose`. Quadlet is
+  the better fit for services that should survive reboots.
+
+### No containers
+
+```bash
+./vps-setup.sh --ssh-key /root/vps_admin.pub --runtime none
+```
+
+This gives you the hardened base on its own: SSH, firewall, fail2ban,
+sysctls, updates, auditd, AppArmor and AIDE. Use it for a database server,
+a VPN endpoint, or anything installed from apt.
 
 ## Living with the server
 
@@ -451,7 +542,7 @@ tests/run.sh
 tests/run.sh 22.04
 ```
 
-This runs shellcheck and 38 smoke tests against real sshd, ufw/iptables,
+This runs shellcheck and 53 smoke tests against real sshd, ufw/iptables,
 visudo and the auditd syscall tables. It cannot cover reboots, systemd
 service restarts, or the platform installers. Test those on a throwaway VPS
 before you rely on a change.

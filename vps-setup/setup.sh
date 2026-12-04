@@ -18,7 +18,7 @@ fi
 # Modules, in execution order
 #--------------------------------------------------------------------------
 ALL_MODULES=(base user ssh firewall docker-firewall fail2ban sysctl swap fs-blacklist
-             auto-updates docker audit apparmor crowdsec platform aide)
+             auto-updates docker podman audit apparmor crowdsec platform aide)
 DEFAULT_OFF=" crowdsec "
 REQUIRED=" base "
 
@@ -28,13 +28,14 @@ module_desc() {
     user)            echo "admin user, passwordless sudo, SSH public key" ;;
     ssh)             echo "key-only sshd on custom port, ssh.socket masked" ;;
     firewall)        echo "UFW: deny incoming, allow SSH + public ports" ;;
-    docker-firewall) echo "DOCKER-USER default-deny for published container ports" ;;
+    docker-firewall) echo "DOCKER-USER default-deny for published container ports  [--runtime docker]" ;;
     fail2ban)        echo "sshd brute-force jail (operator IP whitelisted)" ;;
     sysctl)          echo "kernel/network hardening sysctls" ;;
     swap)            echo "swapfile if none exists (SWAP_SIZE)" ;;
     fs-blacklist)    echo "disable unused filesystem modules" ;;
     auto-updates)    echo "unattended security upgrades" ;;
-    docker)          echo "Docker CE + daemon.json (log rotation, no-new-privileges)" ;;
+    docker)          echo "Docker CE + daemon.json (log rotation, no-new-privileges)  [--runtime docker]" ;;
+    podman)          echo "rootless Podman + Quadlet for the admin user  [--runtime podman]" ;;
     audit)           echo "auditd rules (identity, sudoers, ssh, docker, time)" ;;
     apparmor)        echo "AppArmor enabled, Docker profile check" ;;
     crowdsec)        echo "CrowdSec agent + iptables bouncer (off by default)" ;;
@@ -44,6 +45,14 @@ module_desc() {
 }
 
 module_fn()       { printf '%s' "${1//-/_}"; }
+
+# Container runtime each module needs; empty = any (including none).
+module_runtime() {
+  case "$1" in
+    docker|docker-firewall) echo docker ;;
+    podman)                 echo podman ;;
+  esac
+}
 module_selected() { [[ " $SELECTED " == *" $1 "* ]]; }
 available_platforms() { declare -F | awk '{print $3}' | sed -n 's/^platform_\(.*\)_configure$/\1/p' | tr '\n' ' '; }
 
@@ -57,7 +66,8 @@ set_defaults() {
   ALLOWED_SSH_IP="${ALLOWED_SSH_IP:-}"
   TIMEZONE="${TIMEZONE:-UTC}"
   DISABLE_ROOT="${DISABLE_ROOT:-true}"
-  PLATFORM="${PLATFORM:-dokploy}"
+  PLATFORM="${PLATFORM:-}"                        # default: dokploy with docker, else none
+  RUNTIME="${RUNTIME:-docker}"                    # docker | podman | none
   UFW_MODE="${UFW_MODE:-ask}"                     # ask | keep | reset
   PUBLIC_HOST_PORTS="${PUBLIC_HOST_PORTS:-80/tcp 443/tcp 443/udp}"
   SWAP_SIZE="${SWAP_SIZE:-2G}"
@@ -67,6 +77,7 @@ set_defaults() {
   DOCKER_AUTO_UPDATE="${DOCKER_AUTO_UPDATE:-false}"
   DOCKER_NO_NEW_PRIVILEGES="${DOCKER_NO_NEW_PRIVILEGES:-true}"
   DOCKER_GROUP_FOR_ADMIN="${DOCKER_GROUP_FOR_ADMIN:-true}"
+  PODMAN_UNPRIVILEGED_PORT_START="${PODMAN_UNPRIVILEGED_PORT_START:-80}"
   DOKPLOY_EXPECTED_HASH="${DOKPLOY_EXPECTED_HASH:-}"
   COOLIFY_EXPECTED_HASH="${COOLIFY_EXPECTED_HASH:-}"
   CROWDSEC_EXPECTED_HASH="${CROWDSEC_EXPECTED_HASH:-}"
@@ -92,7 +103,8 @@ Identity & access
   --keep-root-password    do not lock root's password
 
 Components
-  --platform NAME         dokploy | coolify | none   (default: dokploy)
+  --platform NAME         dokploy | coolify | none   (default: dokploy; none if --runtime is not docker)
+  --runtime NAME          docker | podman | none     (default: docker; PaaS platforms need docker)
   --only a,b,c            run only these modules (+ base)
   --skip a,b,c            run everything except these
   --with a,b,c            add default-off modules (e.g. crowdsec)
@@ -119,7 +131,7 @@ parse_args() {
   while [[ $# -gt 0 ]]; do
     need="$1"
     case "$1" in
-      --ssh-key|--user|--ssh-port|--allowed-ssh-ip|--timezone|--platform|--only|--skip|--with|--config|--ufw-mode|--swap-size|--disable-root|--install-crowdsec)
+      --ssh-key|--user|--ssh-port|--allowed-ssh-ip|--timezone|--platform|--runtime|--only|--skip|--with|--config|--ufw-mode|--swap-size|--disable-root|--install-crowdsec)
         [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || die "$need needs a value" ;;
     esac
     case "$1" in
@@ -129,6 +141,7 @@ parse_args() {
       --allowed-ssh-ip)   ALLOWED_SSH_IP="$2"; shift 2 ;;
       --timezone)         TIMEZONE="$2"; shift 2 ;;
       --platform)         PLATFORM="$2"; shift 2 ;;
+      --runtime)          RUNTIME="$2"; shift 2 ;;
       --only)             ONLY="${2//,/ }"; shift 2 ;;
       --skip)             SKIP="${2//,/ }"; shift 2 ;;
       --with)             WITH="$WITH ${2//,/ }"; shift 2 ;;
@@ -168,8 +181,15 @@ resolve_selection() {
   for m in $ONLY $SKIP $WITH; do
     [[ "$known" == *" $m "* ]] || die "Unknown module '$m' (see --list)"
   done
+  case "$RUNTIME" in docker|podman|none) ;; *) die "--runtime must be docker|podman|none" ;; esac
   SELECTED=""
   for m in "${ALL_MODULES[@]}"; do
+    local need
+    need="$(module_runtime "$m")"
+    if [[ -n "$need" && "$need" != "$RUNTIME" ]]; then
+      [[ " $ONLY $WITH " == *" $m "* ]] && die "Module '$m' needs --runtime $need (current: $RUNTIME)"
+      continue
+    fi
     if [[ -n "$ONLY" ]]; then
       [[ " $ONLY " == *" $m "* || "$REQUIRED" == *" $m "* ]] || continue
     else
@@ -183,7 +203,7 @@ resolve_selection() {
 
 list_modules() {
   local m mark
-  printf 'Platform: %s   (available: %s)\n\n' "$PLATFORM" "$(available_platforms)"
+  printf 'Platform: %s   (available: %s)   Runtime: %s\n\n' "$PLATFORM" "$(available_platforms)" "$RUNTIME"
   for m in "${ALL_MODULES[@]}"; do
     mark="  "; module_selected "$m" && mark="✔ "
     printf ' %s%-16s %s\n' "$mark" "$m" "$(module_desc "$m")"
@@ -207,6 +227,7 @@ summary() {
   Host:        $OS_ID $OS_VERSION ($ARCH${VIRT:+, $VIRT}) iface=${EXT_IF:-?}
   Admin user:  $ADMIN_USER     SSH port: $SSH_PORT     key: ${SSH_PUBLIC_KEY_PATH:-<none>}
   SSH from:    ${ALLOWED_SSH_IP:-any (rate limited)}
+  Runtime:     $RUNTIME
   Platform:    $PLATFORM   public container ports: ${PUBLIC_CONTAINER_PORTS:-}   panel: ${PANEL_PORTS:-none}
   Modules:     $SELECTED
   Mode:        $([[ "$DRY_RUN" == true ]] && echo DRY-RUN || echo APPLY)$([[ "$ASSUME_YES" == true ]] && echo ', non-interactive')
@@ -220,7 +241,7 @@ write_notes() {
     echo "vps-setup $VPS_SETUP_VERSION - $(date -Is)"
     echo "Verification: $status"
     echo "Modules: $SELECTED"
-    echo "Platform: $PLATFORM"
+    echo "Platform: $PLATFORM    Runtime: $RUNTIME"
     echo "Backups + full log: $BACKUP_DIR"
     echo
     echo "TEST SSH IN A NEW TERMINAL BEFORE CLOSING THIS ONE:"
@@ -228,9 +249,14 @@ write_notes() {
     echo
     platform_call notes || true
     echo
-    echo "Expose another container port (DOCKER-USER default-deny):"
-    echo "  ufw route allow proto tcp to any port <container-port>"
-    echo
+    if [[ "$RUNTIME" == docker ]]; then
+      echo "Expose another container port (DOCKER-USER default-deny):"
+      echo "  ufw route allow proto tcp to any port <container-port>"
+      echo
+    elif [[ "$RUNTIME" == podman ]]; then
+      podman_notes
+      echo
+    fi
     echo "Rollback (from the VPS console if locked out):"
     echo "  rm /etc/ssh/sshd_config.d/00-hardening.conf /etc/systemd/system/ssh.socket.d/port.conf"
     echo "  cp $BACKUP_DIR/etc__ssh__sshd_config /etc/ssh/sshd_config && systemctl daemon-reload && systemctl restart ssh"
@@ -245,12 +271,19 @@ main() {
   set_defaults
   load_config "$@"
   parse_args "$@"
+  if [[ -z "$PLATFORM" ]]; then
+    if [[ "$RUNTIME" == docker ]]; then PLATFORM=dokploy; else PLATFORM=none; fi
+  fi
   resolve_selection
 
   # Platform settings first: they shape ssh, firewall and aide.
   declare -F "platform_${PLATFORM}_configure" >/dev/null || die "Unknown --platform '$PLATFORM' (available: $(available_platforms))"
   "platform_${PLATFORM}_configure"
   module_selected platform || PANEL_PORTS=""
+  # Dokploy (Swarm) and Coolify drive Docker Engine directly; no substitute.
+  if [[ "$PLATFORM" != none && "$RUNTIME" != docker ]] && module_selected platform; then
+    die "--platform $PLATFORM requires --runtime docker (use --platform none with --runtime $RUNTIME)"
+  fi
 
   if [[ "$LIST_ONLY" == true ]]; then list_modules; exit 0; fi
   [[ $EUID -eq 0 ]] || die "Run as root (sudo)"

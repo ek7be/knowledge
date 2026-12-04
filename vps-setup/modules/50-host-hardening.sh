@@ -66,9 +66,12 @@ sysctl_check() {
   return 0
 }
 
-sysctl_apply() {
-  section "🔐 sysctl: kernel & network hardening"
-  write_file "$SYSCTL_FILE" 0644 <<'EOF' || true
+# IP forwarding turns the host into a router. Docker needs it for container
+# networking; rootless Podman and a container-free host do not.
+sysctl_needs_forwarding() { [[ "$RUNTIME" == docker ]]; }
+
+sysctl_render() {
+  cat <<'EOF'
 # Managed by vps-setup (sysctl module)
 net.ipv4.conf.all.rp_filter=1
 net.ipv4.conf.default.rp_filter=1
@@ -90,8 +93,6 @@ net.ipv6.conf.all.accept_redirects=0
 net.ipv6.conf.default.accept_redirects=0
 net.ipv6.conf.all.accept_source_route=0
 net.ipv6.conf.default.accept_source_route=0
-# Required by Docker
-net.ipv4.ip_forward=1
 kernel.randomize_va_space=2
 kernel.kptr_restrict=2
 kernel.dmesg_restrict=1
@@ -104,18 +105,44 @@ fs.protected_regular=1
 kernel.unprivileged_bpf_disabled=2
 vm.swappiness=10
 EOF
+  if sysctl_needs_forwarding; then
+    printf '# Required by Docker\nnet.ipv4.ip_forward=1\n'
+  fi
+}
+
+sysctl_apply() {
+  section "🔐 sysctl: kernel & network hardening"
+  sysctl_render | write_file "$SYSCTL_FILE" 0644 || true
   [[ "${DRY_RUN:-false}" == "true" ]] && return 0
+
+  # Superseded v3 file (it always forced ip_forward=1).
+  if [[ -f /etc/sysctl.d/99-hardening.conf ]] && grep -q 'Docker networking (REQUIRED' /etc/sysctl.d/99-hardening.conf; then
+    backup_once /etc/sysctl.d/99-hardening.conf
+    rm -f /etc/sysctl.d/99-hardening.conf
+    info "Removed v3 sysctl file /etc/sysctl.d/99-hardening.conf"
+  fi
 
   # Apply only our file. 'sysctl --system' exits non-zero if ANY file on the
   # host has an unsupported key, and the original then aborted the whole run.
   local log="$BACKUP_DIR/sysctl-apply.log"
   sysctl -p "$SYSCTL_FILE" >"$log" 2>&1 || warn "some sysctl keys were rejected - see $log"
   # NOTE: unprivileged_bpf_disabled=1 is sticky until reboot; 1 is still "disabled".
+
+  # Turn forwarding OFF only if nothing needs it: no Docker installed and no
+  # other config (WireGuard, a VPN, ...) asks for it.
+  if ! sysctl_needs_forwarding && [[ "$(sysctl -n net.ipv4.ip_forward 2>/dev/null)" == 1 ]] \
+     && ! command -v dockerd >/dev/null 2>&1 \
+     && ! grep -rqsE '^[[:space:]]*net\.ipv4\.ip_forward[[:space:]]*=[[:space:]]*1' /etc/sysctl.conf /etc/sysctl.d/; then
+    sysctl -w net.ipv4.ip_forward=0 >/dev/null 2>&1 || true
+    info "IP forwarding disabled (not needed with --runtime $RUNTIME)"
+  fi
   ok "sysctl hardening applied"
 }
 
 sysctl_verify() {
-  check "net.ipv4.ip_forward = 1"                   "[[ \$(sysctl -n net.ipv4.ip_forward) == 1 ]]"
+  if sysctl_needs_forwarding; then
+    check "net.ipv4.ip_forward = 1 (Docker)"        "[[ \$(sysctl -n net.ipv4.ip_forward) == 1 ]]"
+  fi
   check "ICMP redirects ignored"                    "[[ \$(sysctl -n net.ipv4.conf.default.accept_redirects) == 0 ]]"
   check "ptrace restricted (yama)"                  "[[ \$(sysctl -n kernel.yama.ptrace_scope 2>/dev/null || echo 1) -ge 1 ]]"
   check "unprivileged BPF disabled"                 "[[ \$(sysctl -n kernel.unprivileged_bpf_disabled 2>/dev/null || echo 2) -ge 1 ]]"

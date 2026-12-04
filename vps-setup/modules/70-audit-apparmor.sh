@@ -26,10 +26,10 @@ audit_render() {
   echo "-w /etc/sudoers.d/ -p wa -k sudoers"
   echo "-w /etc/localtime -p wa -k time_change"
 
-  # Docker CLI execution (docker group = root). Only binaries that exist:
-  # an exe= path that is missing makes auditctl reject the rule.
-  for bin in /usr/bin/docker /usr/libexec/docker/cli-plugins/docker-compose; do
-    [[ -x "$bin" ]] && echo "-a always,exit -F arch=b64 -S execve -F exe=$bin -k docker_exec"
+  # Container CLI execution (the docker group is root-equivalent). Only
+  # binaries that exist: a missing exe= path makes auditctl reject the rule.
+  for bin in /usr/bin/docker /usr/libexec/docker/cli-plugins/docker-compose /usr/bin/podman; do
+    [[ -x "$bin" ]] && echo "-a always,exit -F arch=b64 -S execve -F exe=$bin -k container_exec"
   done
 
   for a in "${arches[@]}"; do

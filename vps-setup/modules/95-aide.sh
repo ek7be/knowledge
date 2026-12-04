@@ -12,7 +12,8 @@ aide_render_excludes() {
   echo "# Managed by vps-setup (aide module): volatile paths only."
   for p in /var/lib/docker /var/lib/containerd /var/log /var/cache /var/tmp /tmp /run /proc /sys /dev \
            /var/lib/systemd /var/lib/dpkg /var/lib/apt /var/lib/unattended-upgrades /var/backups \
-           /var/lib/aide /var/lib/fail2ban /var/lib/crowdsec/data /swapfile ${AIDE_PLATFORM_EXCLUDES:-}; do
+           /var/lib/aide /var/lib/fail2ban /var/lib/crowdsec/data /swapfile \
+           /var/lib/containers '/home/[^/]+/\.local/share/containers' ${AIDE_PLATFORM_EXCLUDES:-}; do
     printf '!%s(/|$)\n' "$p"
   done
 }

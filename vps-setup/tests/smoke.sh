@@ -18,6 +18,14 @@ t "flag without value rejected"               "! ./setup.sh --ssh-port --list"
 t "unknown platform rejected"                 "! ./setup.sh --platform caprover --list"
 t "bundle behaves like sources"               "diff <(./setup.sh --platform coolify --list) <(dist/vps-setup.sh --platform coolify --list)"
 
+echo "== runtime selection"
+t "--runtime podman: podman on, docker off, platform none" "out=\$(./setup.sh --runtime podman --list); grep -q '✔ podman' <<<\"\$out\" && ! grep -qE '✔ docker' <<<\"\$out\" && grep -q 'Platform: none' <<<\"\$out\""
+t "--runtime none: no container modules"       "! ./setup.sh --runtime none --list | grep -qE '✔ (docker|podman)'"
+t "dokploy refuses --runtime podman"           "! ./setup.sh --platform dokploy --runtime podman --list"
+t "--only docker refused under podman"         "! ./setup.sh --runtime podman --only docker --list"
+t "bad --runtime rejected"                     "! ./setup.sh --runtime containerd --list"
+t "default stays docker + dokploy"             "./setup.sh --list | grep -q 'Platform: dokploy .*Runtime: docker'"
+
 # Load the library for unit-level tests.
 VPS_SETUP_BUNDLED=1
 # shellcheck source=/dev/null
@@ -59,6 +67,16 @@ echo "== write_file"
 t "unchanged content returns 1 (no restart)"      "echo a | write_file /tmp/wf 0644; ! (echo a | write_file /tmp/wf 0644)"
 t "changed content returns 0 and is backed up"    "echo b | write_file /tmp/wf 0644 && [[ -f \$BACKUP_DIR/tmp__wf ]]"
 
+echo "== sysctl / podman helpers"
+t "docker runtime keeps ip_forward=1"          "RUNTIME=docker sysctl_render | grep -qx 'net.ipv4.ip_forward=1'"
+t "podman/none runtime omit ip_forward"        "! RUNTIME=podman sysctl_render | grep -q ip_forward && ! RUNTIME=none sysctl_render | grep -q ip_forward"
+t "podman preflight: Ubuntu 22.04 refused"     "! ( OS_ID=ubuntu OS_VERSION=22.04 PODMAN_UNPRIVILEGED_PORT_START=80 podman_check )"
+t "podman preflight: Ubuntu 24.04 accepted"    "( OS_ID=ubuntu OS_VERSION=24.04 PODMAN_UNPRIVILEGED_PORT_START=80 podman_check )"
+t "podman preflight: Debian 13 accepted"       "( OS_ID=debian OS_VERSION=13 PODMAN_UNPRIVILEGED_PORT_START=80 podman_check )"
+useradd -m subtest; sed -i '/^subtest:/d' /etc/subuid /etc/subgid
+t "subuid/subgid range added, no overlap"      "podman_ensure_subids subtest && grep -q '^subtest:' /etc/subuid && grep -q '^subtest:' /etc/subgid && [[ \$(awk -F: '{print \$2}' /etc/subuid | sort | uniq -d) == '' ]]"
+t "subuid assignment is idempotent"            "n=\$(wc -l </etc/subuid); podman_ensure_subids subtest; [[ \$(wc -l </etc/subuid) == \$n ]]"
+
 echo "== audit rules"
 ARCH=aarch64; audit_render >/tmp/a64.rules
 ARCH=x86_64;  audit_render >/tmp/x64.rules
@@ -83,6 +101,12 @@ t "ssh port allowed, rate limited"                "ufw_has '^2222/tcp[[:space:]]
 echo "== end-to-end dry run (whole entrypoint, changes nothing)"
 t "dokploy dry-run completes"  "./setup.sh --ssh-key /tmp/k.pub --skip audit --dry-run --yes | grep -q 'Dry run complete'"
 t "coolify dry-run completes"  "dist/vps-setup.sh --ssh-key /tmp/k.pub --platform coolify --skip audit --dry-run --yes | grep -q 'Dry run complete'"
+if dpkg --compare-versions "$(. /etc/os-release; echo "$VERSION_ID")" ge 24.04; then
+  t "podman dry-run completes"   "./setup.sh --ssh-key /tmp/k.pub --runtime podman --skip audit --dry-run --yes | grep -q 'Dry run complete'"
+else
+  t "podman refused on this release" "! ./setup.sh --ssh-key /tmp/k.pub --runtime podman --skip audit --dry-run --yes"
+fi
+t "runtime none dry-run completes" "./setup.sh --ssh-key /tmp/k.pub --runtime none --skip audit --dry-run --yes | grep -q 'Dry run complete'"
 t "preflight refuses audit in a container"  "! ./setup.sh --ssh-key /tmp/k.pub --dry-run --yes"
 t "dry-run left sshd untouched" "[[ ! -e /etc/ssh/sshd_config.d/00-hardening.conf ]]"
 

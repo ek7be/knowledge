@@ -7,6 +7,12 @@ Split into `lib/`, `modules/`, `platforms/`; component selection
 modules before any change; `--dry-run`, `--yes`, `--config`; verification of
 effective state. Fixes every issue listed in README.md → "Audit of v3".
 
+### 4.0.0, continued
+
+`--runtime docker|podman|none`. Rootless Podman module (subuids, linger,
+Quadlet, auto-update timer). `ip_forward` is enabled only for Docker. Audit
+and AIDE cover Podman paths.
+
 ## 3.7.0 and earlier (from the v3 script header)
 
 ```text

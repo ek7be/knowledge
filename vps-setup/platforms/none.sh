@@ -8,5 +8,9 @@ platform_none_configure() {
 }
 
 platform_none_notes() {
-  echo "No PaaS installed. Containers may publish only: $PUBLIC_CONTAINER_PORTS (others are dropped by DOCKER-USER)."
+  case "$RUNTIME" in
+    docker) echo "No PaaS installed. Containers may publish only: $PUBLIC_CONTAINER_PORTS (others are dropped by DOCKER-USER)." ;;
+    podman) echo "No PaaS installed. Rootless Podman: see the Podman section below." ;;
+    *)      echo "No PaaS and no container runtime installed: a plain hardened server." ;;
+  esac
 }
