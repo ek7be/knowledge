@@ -16,6 +16,8 @@ ssh root@SERVER
 ./vps-setup.sh --ssh-key /root/id_ed25519.pub --platform none --skip aide
 ```
 
+New to this? Follow the step-by-step [SETUP-GUIDE.md](SETUP-GUIDE.md).
+
 Or copy the whole folder and run `./setup.sh` (same flags). `--list` shows what
 would run, `--help` shows every flag, and `config.example.env` shows every setting.
 
