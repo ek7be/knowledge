@@ -109,7 +109,7 @@ Add:
 
 ``` sshconfig
 # Personal GitHub account
-Host github-personal
+Host personal.github.com
     HostName github.com
     User git
     IdentityFile ~/.ssh/id_ed25519_github_personal
@@ -117,13 +117,21 @@ Host github-personal
     AddKeysToAgent yes
 
 # Work GitHub account
-Host github-work
+Host work.github.com
     HostName github.com
     User git
     IdentityFile ~/.ssh/id_ed25519_github_work
     IdentitiesOnly yes
     AddKeysToAgent yes
 ```
+
+The aliases are written as hostnames under `github.com`
+(`personal.github.com`, `work.github.com`) rather than short names such
+as `github-personal`. Tools that parse the remote URL to recognize a
+GitHub repository, such as VS Code's GitHub integration and the GitHub
+Actions extension, detect these remotes as GitHub correctly, while
+short aliases can leave them unrecognized or stale. SSH still connects
+to `github.com` through `HostName`; the alias only selects the key.
 
 Save the file, then set permissions:
 
@@ -214,13 +222,13 @@ by your Linux session when possible.
 Test the personal alias:
 
 ``` bash
-ssh -T git@github-personal
+ssh -T git@personal.github.com
 ```
 
 Test the work alias:
 
 ``` bash
-ssh -T git@github-work
+ssh -T git@work.github.com
 ```
 
 The first connection may ask you to confirm GitHub's host key. Verify
@@ -242,13 +250,13 @@ Check that the username in each response is the expected account.
 ### Personal repository
 
 ``` bash
-git clone git@github-personal:PERSONAL_USERNAME/REPOSITORY.git
+git clone git@personal.github.com:PERSONAL_USERNAME/REPOSITORY.git
 ```
 
 ### Work repository
 
 ``` bash
-git clone git@github-work:ORGANIZATION/REPOSITORY.git
+git clone git@work.github.com:ORGANIZATION/REPOSITORY.git
 ```
 
 Replace the placeholders with the actual owner and repository names.
@@ -264,13 +272,13 @@ Change it to use the appropriate alias if needed.
 For a personal repository:
 
 ``` bash
-git remote set-url origin git@github-personal:PERSONAL_USERNAME/REPOSITORY.git
+git remote set-url origin git@personal.github.com:PERSONAL_USERNAME/REPOSITORY.git
 ```
 
 For a work repository:
 
 ``` bash
-git remote set-url origin git@github-work:ORGANIZATION/REPOSITORY.git
+git remote set-url origin git@work.github.com:ORGANIZATION/REPOSITORY.git
 ```
 
 **Important:** changing a repository's remote changes how Git connects
@@ -405,13 +413,13 @@ repository, as described in Section 8, is also perfectly valid.
 Run SSH in verbose mode:
 
 ``` bash
-ssh -vT git@github-personal
+ssh -vT git@personal.github.com
 ```
 
 Or:
 
 ``` bash
-ssh -vT git@github-work
+ssh -vT git@work.github.com
 ```
 
 Look for the `Offering public key` messages. They show which key SSH is
@@ -436,12 +444,12 @@ Then verify that:
 -   The private key is readable by your user and has restrictive
     permissions.
 -   You are connecting with the intended alias, such as
-    `github-personal` or `github-work`.
+    `personal.github.com` or `work.github.com`.
 
 You can also inspect the effective SSH configuration for an alias:
 
 ``` bash
-ssh -G github-personal
+ssh -G personal.github.com
 ```
 
 ### Commits appear under the wrong identity
