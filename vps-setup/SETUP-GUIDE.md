@@ -161,10 +161,12 @@ Some common variants:
 # Coolify instead of Dokploy
 ./vps-setup.sh --ssh-key /root/vps_admin.pub --platform coolify
 ```
+
 ```bash
 # Plain hardened Docker host, no PaaS
 ./vps-setup.sh --ssh-key /root/vps_admin.pub --platform none
 ```
+
 ```bash
 # SSH only from your static IP, plus CrowdSec
 ./vps-setup.sh --ssh-key /root/vps_admin.pub --allowed-ssh-ip 203.0.113.7 --with crowdsec
@@ -334,6 +336,7 @@ On the server, protect the file and pass it in:
 ```bash
 chmod 600 /root/my-server.env
 ```
+
 ```bash
 ./vps-setup.sh --config /root/my-server.env
 ```
@@ -382,6 +385,7 @@ Then load and start it:
 ```bash
 systemctl --user daemon-reload
 ```
+
 ```bash
 systemctl --user start web
 ```
@@ -391,6 +395,7 @@ Check its status and logs:
 ```bash
 systemctl --user status web
 ```
+
 ```bash
 journalctl --user -u web -f
 ```
@@ -489,7 +494,7 @@ upgraded by this routine, after a snapshot.
 
 ## Troubleshooting
 
-**The new SSH login is refused or times out**
+### The new SSH login is refused or times out
 
 From the session that is still open:
 
@@ -509,13 +514,14 @@ From the session that is still open:
   sudo cat /home/deployadmin/.ssh/authorized_keys
   ```
 
-**Locked out completely**
+### Locked out completely
 
 Use the provider's web console, log in as root, and run:
 
 ```bash
 rm /etc/ssh/sshd_config.d/00-hardening.conf /etc/systemd/system/ssh.socket.d/port.conf
 ```
+
 ```bash
 systemctl daemon-reload && systemctl restart ssh && ufw disable
 ```
@@ -525,21 +531,22 @@ re-run the script. If root's password is locked and the console needs one,
 most providers can reset it from their panel. That situation is what
 `--keep-root-password` is for.
 
-**Banned by fail2ban** (for example after a different IP or several failed attempts)
+### Banned by fail2ban
 
-From the console:
+This can happen after a different IP or several failed attempts. From the
+console:
 
 ```bash
 sudo fail2ban-client set sshd unbanip YOUR_IP
 ```
 
-**The script stopped with ❌ FAILED**
+### The script stopped with ❌ FAILED
 
 The message names the failing line. The full log is in
 `/root/vps-setup-backup-*/setup.log`. Fix the cause and re-run. Modules that
 already ran are applied again, but they only change what differs.
 
-**Verification shows ❌ items**
+### Verification shows ❌ items
 
 The server works, but it is not in the intended state. The labels point at
 what to look at. A common example is "dokploy swarm service running" failing
@@ -549,7 +556,7 @@ while the service is still starting. Wait a minute and run the checks again:
 sudo ./vps-setup.sh --ssh-key … --only platform --yes
 ```
 
-**A container port I published is unreachable**
+### A container port I published is unreachable
 
 That is the default-deny working. Allow it explicitly (see "Opening an extra
 port to a container"), or serve it through the platform's proxy on 443.
@@ -561,11 +568,12 @@ On your computer, with Docker running:
 ```bash
 tests/run.sh
 ```
+
 ```bash
 tests/run.sh 22.04
 ```
 
-This runs shellcheck and 53 smoke tests against real sshd, ufw/iptables,
+This runs shellcheck and 64 smoke tests against real sshd, ufw/iptables,
 visudo and the auditd syscall tables. It cannot cover reboots, systemd
 service restarts, or the platform installers. Test those on a throwaway VPS
 before you rely on a change.

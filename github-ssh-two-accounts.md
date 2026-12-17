@@ -3,8 +3,8 @@
 This guide configures two independent GitHub accounts on one Linux
 machine:
 
--   **Personal** account
--   **Work** account
+- **Personal** account
+- **Work** account
 
 Each account gets its own Ed25519 SSH key, passphrase, SSH alias, and
 Git commit identity.
@@ -15,7 +15,7 @@ repository.
 
 ## 1. Check your existing SSH directory
 
-``` bash
+```bash
 ls -la ~/.ssh
 ```
 
@@ -30,7 +30,7 @@ section will create it.
 
 ### Personal account
 
-``` bash
+```bash
 ssh-keygen -t ed25519 \
   -C "personal@example.com" \
   -f ~/.ssh/id_ed25519_github_personal
@@ -38,7 +38,7 @@ ssh-keygen -t ed25519 \
 
 ### Work account
 
-``` bash
+```bash
 ssh-keygen -t ed25519 \
   -C "work@company.com" \
   -f ~/.ssh/id_ed25519_github_work
@@ -56,15 +56,10 @@ protection if the private-key file is copied or exposed.
 
 Each command creates two files:
 
-  -----------------------------------------------------------------------
-  File                                Purpose
-  ----------------------------------- -----------------------------------
-  `id_ed25519_github_personal` /      Private key --- keep secret
-  `id_ed25519_github_work`            
-
-  Corresponding `.pub` file           Public key --- this is what you add
-                                      to GitHub
-  -----------------------------------------------------------------------
+| File | Purpose |
+|---|---|
+| `id_ed25519_github_personal` / `id_ed25519_github_work` | Private key – keep secret |
+| Corresponding `.pub` file | Public key – this is what you add to GitHub |
 
 Never send, upload, or commit a private key. Only the `.pub` public key
 is shared with GitHub.
@@ -73,7 +68,7 @@ is shared with GitHub.
 
 Print the personal public key:
 
-``` bash
+```bash
 cat ~/.ssh/id_ed25519_github_personal.pub
 ```
 
@@ -86,7 +81,7 @@ Use a recognizable title, such as `Linux laptop - personal`, and select
 
 Then print the work public key:
 
-``` bash
+```bash
 cat ~/.ssh/id_ed25519_github_work.pub
 ```
 
@@ -101,13 +96,13 @@ personal accounts, so keep the two key pairs separate.
 
 Create or edit `~/.ssh/config`:
 
-``` bash
+```bash
 nano ~/.ssh/config
 ```
 
 Add:
 
-``` sshconfig
+```sshconfig
 # Personal GitHub account
 Host personal.github.com
     HostName github.com
@@ -135,7 +130,7 @@ to `github.com` through `HostName`; the alias only selects the key.
 
 Save the file, then set permissions:
 
-``` bash
+```bash
 chmod 700 ~/.ssh
 chmod 600 ~/.ssh/config
 chmod 600 ~/.ssh/id_ed25519_github_personal
@@ -155,7 +150,7 @@ If an SSH agent is already running in your desktop session, you usually
 do not need to start another one. Check whether the agent environment
 variable is set:
 
-``` bash
+```bash
 echo "$SSH_AUTH_SOCK"
 ```
 
@@ -164,22 +159,22 @@ shell, but it does not by itself prove that the agent is responding.
 
 Try listing the identities:
 
-``` bash
+```bash
 ssh-add -l
 ```
 
 Interpret the result:
 
--   A list of fingerprints means the agent is responding and has
-    identities loaded.
--   `The agent has no identities` means the agent is responding but no
-    keys are loaded.
--   `Could not open a connection to your authentication agent` means the
-    current shell cannot communicate with an agent.
+- A list of fingerprints means the agent is responding and has
+  identities loaded.
+- `The agent has no identities` means the agent is responding but no
+  keys are loaded.
+- `Could not open a connection to your authentication agent` means the
+  current shell cannot communicate with an agent.
 
 If the agent is available, add the two keys:
 
-``` bash
+```bash
 ssh-add ~/.ssh/id_ed25519_github_personal
 ssh-add ~/.ssh/id_ed25519_github_work
 ```
@@ -189,7 +184,7 @@ Enter each key's passphrase when prompted.
 If no agent is available in your current shell, you can start one for
 that shell session:
 
-``` bash
+```bash
 eval "$(ssh-agent -s)"
 ```
 
@@ -197,13 +192,13 @@ Then run the two `ssh-add` commands above.
 
 List keys currently loaded in the agent:
 
-``` bash
+```bash
 ssh-add -l
 ```
 
 Remove all identities from the current agent:
 
-``` bash
+```bash
 ssh-add -D
 ```
 
@@ -221,13 +216,13 @@ by your Linux session when possible.
 
 Test the personal alias:
 
-``` bash
+```bash
 ssh -T git@personal.github.com
 ```
 
 Test the work alias:
 
-``` bash
+```bash
 ssh -T git@work.github.com
 ```
 
@@ -239,7 +234,7 @@ accepting it:
 
 A successful authentication response looks similar to:
 
-``` text
+```text
 Hi USERNAME! You've successfully authenticated, but GitHub does not provide shell access.
 ```
 
@@ -249,13 +244,13 @@ Check that the username in each response is the expected account.
 
 ### Personal repository
 
-``` bash
+```bash
 git clone git@personal.github.com:PERSONAL_USERNAME/REPOSITORY.git
 ```
 
 ### Work repository
 
-``` bash
+```bash
 git clone git@work.github.com:ORGANIZATION/REPOSITORY.git
 ```
 
@@ -263,7 +258,7 @@ Replace the placeholders with the actual owner and repository names.
 
 For an existing repository, inspect its remote:
 
-``` bash
+```bash
 git remote -v
 ```
 
@@ -271,13 +266,13 @@ Change it to use the appropriate alias if needed.
 
 For a personal repository:
 
-``` bash
+```bash
 git remote set-url origin git@personal.github.com:PERSONAL_USERNAME/REPOSITORY.git
 ```
 
 For a work repository:
 
-``` bash
+```bash
 git remote set-url origin git@work.github.com:ORGANIZATION/REPOSITORY.git
 ```
 
@@ -297,28 +292,28 @@ recorded in commits. Configure these separately in each repository.
 
 Inside a personal repository:
 
-``` bash
+```bash
 git config user.name "Your Name"
 git config user.email "personal@example.com"
 ```
 
 Inside a work repository:
 
-``` bash
+```bash
 git config user.name "Your Name"
 git config user.email "work@company.com"
 ```
 
 Check the identity configured for the current repository:
 
-``` bash
+```bash
 git config user.name
 git config user.email
 ```
 
 To see where the configured values come from, use:
 
-``` bash
+```bash
 git config --show-origin --get-regexp 'user\.(name|email)'
 ```
 
@@ -338,7 +333,7 @@ versa.
 
 For example, organize your repositories like this:
 
-``` text
+```text
 ~/Projects/
     Personal/
         project-one/
@@ -350,7 +345,7 @@ For example, organize your repositories like this:
 
 Edit your global `~/.gitconfig` file and add:
 
-``` ini
+```ini
 [includeIf "gitdir:~/Projects/Personal/"]
     path = ~/.gitconfig-personal
 
@@ -360,7 +355,7 @@ Edit your global `~/.gitconfig` file and add:
 
 Create `~/.gitconfig-personal`:
 
-``` ini
+```ini
 [user]
     name = Your Name
     email = personal@example.com
@@ -368,7 +363,7 @@ Create `~/.gitconfig-personal`:
 
 Create `~/.gitconfig-work`:
 
-``` ini
+```ini
 [user]
     name = Your Name
     email = work@company.com
@@ -385,7 +380,7 @@ repository has an old local `user.email` value, that value will continue
 to override the conditional identity. Check the effective configuration
 with:
 
-``` bash
+```bash
 git config --show-origin --get-regexp 'user\.(name|email)'
 ```
 
@@ -394,17 +389,17 @@ repository, as described in Section 8, is also perfectly valid.
 
 ## 10. Quick verification checklist
 
--   [ ] Two different Ed25519 key pairs exist.
--   [ ] Each private key has its own strong passphrase, if passphrases
-    are being used.
--   [ ] Only each `.pub` file was added to its matching GitHub account.
--   [ ] `~/.ssh/config` contains both host aliases.
--   [ ] Private-key and SSH config permissions are restricted.
--   [ ] Both `ssh -T` tests greet the expected GitHub usernames.
--   [ ] Each repository's remote uses the correct alias.
--   [ ] Each repository has the correct Git commit name and email.
--   [ ] The effective Git identity has been checked with
-    `git config --show-origin`.
+- [ ] Two different Ed25519 key pairs exist.
+- [ ] Each private key has its own strong passphrase, if passphrases
+  are being used.
+- [ ] Only each `.pub` file was added to its matching GitHub account.
+- [ ] `~/.ssh/config` contains both host aliases.
+- [ ] Private-key and SSH config permissions are restricted.
+- [ ] Both `ssh -T` tests greet the expected GitHub usernames.
+- [ ] Each repository's remote uses the correct alias.
+- [ ] Each repository has the correct Git commit name and email.
+- [ ] The effective Git identity has been checked with
+  `git config --show-origin`.
 
 ## 11. Troubleshooting
 
@@ -412,13 +407,13 @@ repository, as described in Section 8, is also perfectly valid.
 
 Run SSH in verbose mode:
 
-``` bash
+```bash
 ssh -vT git@personal.github.com
 ```
 
 Or:
 
-``` bash
+```bash
 ssh -vT git@work.github.com
 ```
 
@@ -430,25 +425,25 @@ points to the intended private key and includes `IdentitiesOnly yes`.
 
 Check the agent:
 
-``` bash
+```bash
 ssh-add -l
 ```
 
 Then verify that:
 
--   The correct public key is registered with the correct GitHub
-    account.
--   The corresponding private key exists at the path specified in
-    `~/.ssh/config`.
--   The SSH alias is spelled correctly.
--   The private key is readable by your user and has restrictive
-    permissions.
--   You are connecting with the intended alias, such as
-    `personal.github.com` or `work.github.com`.
+- The correct public key is registered with the correct GitHub
+  account.
+- The corresponding private key exists at the path specified in
+  `~/.ssh/config`.
+- The SSH alias is spelled correctly.
+- The private key is readable by your user and has restrictive
+  permissions.
+- You are connecting with the intended alias, such as
+  `personal.github.com` or `work.github.com`.
 
 You can also inspect the effective SSH configuration for an alias:
 
-``` bash
+```bash
 ssh -G personal.github.com
 ```
 
@@ -456,13 +451,13 @@ ssh -G personal.github.com
 
 Check the effective Git identity and where it was configured:
 
-``` bash
+```bash
 git config --show-origin --get-regexp 'user\.(name|email)'
 ```
 
 Set the correct identity in the repository if necessary:
 
-``` bash
+```bash
 git config user.name "Your Name"
 git config user.email "correct@example.com"
 ```
@@ -478,10 +473,10 @@ requested repository.
 
 Check that:
 
--   The repository owner and name in the remote URL are correct.
--   The authenticated account has permission to access the repository.
--   For an organization repository, any required organization access or
-    SSO authorization has been completed.
+- The repository owner and name in the remote URL are correct.
+- The authenticated account has permission to access the repository.
+- For an organization repository, any required organization access or
+  SSO authorization has been completed.
 
 ## 12. Ongoing maintenance
 
