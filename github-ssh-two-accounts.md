@@ -1,13 +1,19 @@
-# GitHub SSH Setup for Two Accounts (Linux)
+# GitHub SSH Setup for Two Accounts (macOS and Linux)
 
-This guide configures two independent GitHub accounts on one Linux
-machine:
+This guide configures two independent GitHub accounts on one macOS or
+Linux machine:
 
 - **Personal** account
 - **Work** account
 
 Each account gets its own Ed25519 SSH key, passphrase, and SSH alias,
 plus a matching Git commit identity.
+
+**Prefer a script?** [`github-accounts`](github-accounts/README.md)
+automates these steps, using the same key names and aliases:
+`github-accounts add personal`, then `github-accounts add work`. It also
+picks up keys you already created with this guide. The sections below
+explain what it does and how to do it by hand.
 
 ### GitHub account vs. Git commit identity
 
@@ -142,6 +148,21 @@ Actions extension, detect these remotes as GitHub correctly, while
 short aliases can leave them unrecognized or stale. SSH still connects
 to `github.com` through `HostName`; the alias only selects the key.
 
+**On macOS**, also add this at the top of the file, above the first
+`Host` line, so that ssh reads the passphrases from Keychain:
+
+```sshconfig
+IgnoreUnknown UseKeychain
+UseKeychain yes
+```
+
+Only Apple's ssh knows `UseKeychain`; `IgnoreUnknown` lets other builds,
+such as Homebrew's, skip it.
+
+**If you use connection sharing** (`ControlMaster`), add
+`ControlPath none` to both blocks. Both aliases connect to `github.com`,
+so a shared connection can otherwise reuse the wrong account's login.
+
 Save the file, then set permissions:
 
 ```bash
@@ -194,6 +215,14 @@ ssh-add ~/.ssh/id_ed25519_github_work
 ```
 
 Enter each key's passphrase when prompted.
+
+On macOS, store the passphrases in Keychain at the same time, so you do
+not have to enter them again after a restart:
+
+```bash
+/usr/bin/ssh-add --apple-use-keychain ~/.ssh/id_ed25519_github_personal
+/usr/bin/ssh-add --apple-use-keychain ~/.ssh/id_ed25519_github_work
+```
 
 If no agent is available in your current shell, you can start one for
 that shell session:
@@ -397,6 +426,25 @@ with:
 ```bash
 git config --show-origin --get-regexp 'user\.(name|email)'
 ```
+
+### Alternative: select by remote URL
+
+With Git 2.36 or later, the identity can follow the SSH alias instead of
+the directory, so it is right wherever the repository is stored. This is
+what the `github-accounts` script sets up. In `~/.gitconfig`, use these
+instead of the `gitdir` rules:
+
+```ini
+[includeIf "hasconfig:remote.*.url:git@personal.github.com:*/**"]
+    path = ~/.gitconfig-personal
+
+[includeIf "hasconfig:remote.*.url:git@work.github.com:*/**"]
+    path = ~/.gitconfig-work
+```
+
+A new repository has no remote yet, so add the remote before the first
+commit. Check your version with `git --version`; older versions ignore
+these rules without a warning.
 
 This section is optional. Setting the identity manually in each
 repository, as described in Section 8, is also perfectly valid.

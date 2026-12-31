@@ -1,0 +1,694 @@
+#!/usr/bin/env bash
+# github-accounts - use several GitHub accounts over SSH on one machine.
+# Automates ../github-ssh-two-accounts.md on macOS and Linux. See README.md.
+#
+# Must keep working on Bash 3.2, which is what macOS ships.
+# shellcheck disable=SC2088  # literal tildes: shown to people or expanded by ssh
+set -euo pipefail
+
+VERSION="1.0.0"
+KEYS_URL="https://github.com/settings/ssh/new"
+
+SSH_DIR="$HOME/.ssh"
+SSH_CONFIG="$SSH_DIR/config"
+SSH_CONF="$SSH_DIR/github-accounts.conf"          # managed: regenerated on every change
+INCLUDE_LINE='Include ~/.ssh/github-accounts.conf'
+INCLUDE_NOTE='# Added by github-accounts. Keep this above every Host and Match block.'
+DATA_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/github-accounts"  # <label>.gitconfig + backups/
+
+DRY_RUN=false; ASSUME_YES=false; OFFLINE=false; DELETE_KEYS=false
+NO_PASSPHRASE=false; NO_BROWSER=false; NO_KEYCHAIN=false
+OPT_NAME=""; OPT_EMAIL=""; REMOTE="origin"
+BACKUP_DIR=""; ADDING=""; REMOVING=""
+LOGIN=""; LOGIN_ERROR=""; OWNER_REPO=""; PROBLEMS=0
+
+#--------------------------------------------------------------------------
+# Output and prompts
+#--------------------------------------------------------------------------
+section() { printf '\n== %s\n' "$*"; }
+info()    { printf 'ℹ️  %s\n' "$*"; }
+ok()      { printf '✅ %s\n' "$*"; }
+warn()    { printf '⚠️  WARNING: %s\n' "$*" >&2; }
+die()     { printf '❌ ERROR: %s\n' "$*" >&2; exit 1; }
+problem() { PROBLEMS=$((PROBLEMS + 1)); printf '❌ %s\n' "$1"; if [[ -n "${2:-}" ]]; then printf '   fix: %s\n' "$2"; fi; }
+
+run() {
+  if [[ "$DRY_RUN" == true ]]; then printf '   [dry-run] %s\n' "$*"; return 0; fi
+  "$@"
+}
+
+has_tty() { { : </dev/tty; } 2>/dev/null; }
+
+# ask <var> <prompt> <default-or-empty>
+ask() {
+  local __reply=""
+  if [[ "$ASSUME_YES" != true ]] && has_tty; then
+    read -r -p "$2${3:+ [$3]}: " __reply </dev/tty || true
+  fi
+  [[ -n "$__reply" ]] || __reply="$3"
+  [[ -n "$__reply" ]] || die "No value for '$2' (pass it as an option; see --help)"
+  printf -v "$1" '%s' "$__reply"
+}
+
+# confirm <prompt> <y|n default>. --yes accepts; without a terminal the default applies.
+confirm() {
+  local reply=""
+  if [[ "$ASSUME_YES" == true ]]; then return 0; fi
+  if has_tty; then read -r -p "$1 [$2]: " reply </dev/tty || true; fi
+  case "${reply:-$2}" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
+}
+
+#--------------------------------------------------------------------------
+# Files
+#--------------------------------------------------------------------------
+file_mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+
+# Shorten $HOME to ~ so the generated config also works from shared dotfiles.
+tildify() { case "$1" in "$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;; *) printf '%s' "$1" ;; esac; }
+
+backup() {
+  [[ -e "$1" && "$DRY_RUN" != true ]] || return 0
+  if [[ -z "$BACKUP_DIR" ]]; then
+    BACKUP_DIR="$DATA_DIR/backups/$(date +%Y%m%d-%H%M%S)-$$"
+    (umask 077; mkdir -p "$BACKUP_DIR")
+  fi
+  local dst
+  dst="$BACKUP_DIR/$(printf '%s' "${1#/}" | tr / _)"
+  if [[ ! -e "$dst" ]]; then cp -p "$1" "$dst"; info "Backed up $(tildify "$1") to $(tildify "$dst")"; fi
+}
+
+# write_file <path> < content. Skips identical content; writes through symlinks.
+write_file() {
+  local path="$1" new
+  new="$(mktemp)"
+  cat >"$new"
+  if [[ -f "$path" ]] && cmp -s "$new" "$path"; then rm -f "$new"; return 0; fi
+  if [[ "$DRY_RUN" == true ]]; then
+    printf '   [dry-run] change %s:\n' "$(tildify "$path")"
+    if [[ -f "$path" ]]; then diff -u "$path" "$new" | sed '1,2d; s/^/     /' || true
+    else sed 's/^/     +/' "$new"; fi
+  else
+    backup "$path"
+    (umask 077; cat "$new" >"$path")
+    ok "Wrote $(tildify "$path")"
+  fi
+  rm -f "$new"
+}
+
+#--------------------------------------------------------------------------
+# Accounts. One <label>.gitconfig each: Git includes it for the identity, and
+# it doubles as this script's record of the account.
+#--------------------------------------------------------------------------
+account_file() { printf '%s/%s.gitconfig' "$DATA_DIR" "$1"; }
+key_path()     { printf '%s/id_ed25519_github_%s' "$SSH_DIR" "$1"; }
+account_get()  { git config -f "$(account_file "$1")" --get "$2" 2>/dev/null || true; }
+
+accounts() {
+  local f label
+  {
+    for f in "$DATA_DIR"/*.gitconfig; do
+      [[ -f "$f" ]] || continue
+      label="$(basename "$f" .gitconfig)"
+      if [[ "$label" != "$REMOVING" ]]; then printf '%s\n' "$label"; fi
+    done
+    if [[ -n "$ADDING" ]]; then printf '%s\n' "$ADDING"; fi
+  } | sort -u
+}
+
+check_label() {
+  [[ "$1" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || die "Invalid account label '$1' (use lowercase letters, digits and dashes)"
+  case "$1" in www|api|gist|ssh|raw) die "'$1.github.com' is a real GitHub host; choose another label" ;; esac
+}
+
+require_account() {
+  [[ -n "$1" ]] || die "Which account? (e.g. personal, work)"
+  check_label "$1"
+  [[ -f "$(account_file "$1")" ]] || die "No account '$1'. Set it up with: github-accounts add $1"
+}
+
+#--------------------------------------------------------------------------
+# SSH config
+#--------------------------------------------------------------------------
+is_mac() { [[ "$(uname -s)" == Darwin ]]; }
+
+render_ssh_conf() {
+  local label keychain theirs
+  echo "# Generated by github-accounts - do not edit; changes are overwritten."
+  if is_mac; then
+    # UseKeychain exists only in Apple's ssh; other builds must be told to
+    # skip it. The first IgnoreUnknown wins, so carry over the user's own.
+    theirs=""
+    if [[ -f "$SSH_CONFIG" ]]; then
+      theirs="$(awk 'tolower($1)=="ignoreunknown" {print $2; exit}' "$SSH_CONFIG")"
+    fi
+    echo "IgnoreUnknown UseKeychain${theirs:+,$theirs}"
+  fi
+  for label in $(accounts); do
+    cat <<EOF
+
+Host $label.github.com
+    HostName github.com
+    User git
+    IdentityFile ~/.ssh/id_ed25519_github_$label
+    IdentitiesOnly yes
+    AddKeysToAgent yes
+    # A shared connection to github.com would reuse another account's login.
+    ControlPath none
+EOF
+    if is_mac; then
+      keychain="$(account_get "$label" githubaccounts.keychain)"
+      if [[ "$label" == "$ADDING" && "$NO_KEYCHAIN" == true ]]; then keychain=false; fi
+      if [[ "$keychain" != false ]]; then echo "    UseKeychain yes"; fi
+    fi
+  done
+}
+
+# True if our Include comes before every Host/Match block.
+include_ok() {
+  [[ -f "$SSH_CONFIG" ]] && awk -v want="$INCLUDE_LINE" '
+    $0 == want { found = 1; exit }
+    tolower($1) ~ /^(host|match)$/ { exit }
+    END { exit !found }' "$SSH_CONFIG"
+}
+
+config_without_include() {
+  if [[ -f "$SSH_CONFIG" ]]; then
+    awk -v a="$INCLUDE_LINE" -v b="$INCLUDE_NOTE" '$0 != a && $0 != b' "$SSH_CONFIG"
+  fi
+}
+
+sync_ssh() {
+  if [[ -z "$(accounts)" ]]; then
+    if [[ -f "$SSH_CONFIG" ]]; then config_without_include | write_file "$SSH_CONFIG"; fi
+    if [[ -f "$SSH_CONF" ]]; then backup "$SSH_CONF"; run rm -f "$SSH_CONF"; fi
+    return 0
+  fi
+  render_ssh_conf | write_file "$SSH_CONF"
+  if ! include_ok; then
+    { printf '%s\n%s\n' "$INCLUDE_NOTE" "$INCLUDE_LINE"; config_without_include; } | write_file "$SSH_CONFIG"
+  fi
+}
+
+#--------------------------------------------------------------------------
+# Git identity. Chosen from the remote URL (Git 2.36+); older versions get
+# repository-local values from 'clone' and 'use' instead.
+#--------------------------------------------------------------------------
+git_follows_remote() {
+  local v major minor
+  v="$(git --version | awk '{print $3}')"
+  major="${v%%.*}"; minor="${v#*.}"; minor="${minor%%.*}"
+  (( major > 2 || (major == 2 && minor >= 36) ))
+}
+
+global_gitconfig() {
+  local xdg="${XDG_CONFIG_HOME:-$HOME/.config}/git/config"
+  if [[ -n "${GIT_CONFIG_GLOBAL:-}" ]]; then printf '%s' "$GIT_CONFIG_GLOBAL"
+  elif [[ ! -e "$HOME/.gitconfig" && -e "$xdg" ]]; then printf '%s' "$xdg"
+  else printf '%s' "$HOME/.gitconfig"; fi
+}
+
+include_sections() {
+  printf '%s\n' "includeIf.hasconfig:remote.*.url:git@$1.github.com:*/**" \
+                "includeIf.hasconfig:remote.*.url:ssh://git@$1.github.com/**"
+}
+
+sync_git_include() {
+  local label="$1" path s
+  path="$(tildify "$(account_file "$label")")"
+  include_sections "$label" | while IFS= read -r s; do
+    if [[ "$(git config --global --get "$s.path" || true)" != "$path" ]]; then
+      backup "$(global_gitconfig)"
+      run git config --global "$s.path" "$path"
+    fi
+  done
+}
+
+remove_git_include() {
+  local s
+  include_sections "$1" | while IFS= read -r s; do
+    if git config --global --get "$s.path" >/dev/null; then
+      backup "$(global_gitconfig)"
+      run git config --global --remove-section "$s"
+    fi
+  done
+}
+
+# Make the current repository commit as <label>, or say why it does not.
+check_repo_identity() {
+  local label="$1" email actual key
+  email="$(account_get "$label" user.email)"
+  if ! git_follows_remote; then
+    run git config --local user.name "$(account_get "$label" user.name)"
+    run git config --local user.email "$email"
+    ok "Commits here use $email (set in this repository; Git 2.36+ would do it automatically)"
+    return 0
+  fi
+  actual="$(git config --local --get user.email || true)"
+  if [[ -n "$actual" && "$actual" != "$email" ]]; then
+    warn "This repository sets its own identity, $actual, which overrides $email"
+    if confirm "Remove the repository's own user.name and user.email?" n; then
+      for key in user.name user.email; do
+        if git config --local --get "$key" >/dev/null; then run git config --local --unset-all "$key"; fi
+      done
+    fi
+  fi
+  if [[ "$DRY_RUN" == true ]]; then return 0; fi
+  actual="$(git config --get user.email || true)"
+  if [[ "$actual" == "$email" ]]; then ok "Commits here use $email"
+  else warn "Commits here use '${actual:-nothing}', not $email. See: git config --show-origin --get-all user.email"; fi
+}
+
+#--------------------------------------------------------------------------
+# Keys, agent, GitHub login
+#--------------------------------------------------------------------------
+fingerprint() { ssh-keygen -l -f "$1" 2>/dev/null | awk '{print $2}'; }
+
+# Only Apple's ssh-add can talk to the Keychain.
+ssh_add_bin() {
+  local bin
+  bin="$(command -v ssh-add)"
+  if is_mac; then case "$bin" in /opt/homebrew/*|/usr/local/*) bin=/usr/bin/ssh-add ;; esac; fi
+  printf '%s' "$bin"
+}
+
+agent_running() { local rc=0; ssh-add -l >/dev/null 2>&1 || rc=$?; [[ $rc -ne 2 ]]; }
+in_agent()      { local list; list="$(ssh-add -l 2>/dev/null || true)"; [[ "$list" == *" $(fingerprint "$(key_path "$1").pub") "* ]]; }
+
+load_key() {
+  local key
+  key="$(key_path "$1")"
+  if ! agent_running; then
+    warn "No SSH agent in this shell, so ssh will ask for the passphrase each time. To start one: eval \"\$(ssh-agent -s)\""
+  elif in_agent "$1"; then ok "Key is loaded in the SSH agent"
+  elif is_mac && [[ "$NO_KEYCHAIN" != true ]]; then
+    info "Your Mac will remember the passphrase in Keychain (--no-keychain turns this off)"
+    "$(ssh_add_bin)" --apple-use-keychain "$key" || warn "Could not load the key into the agent"
+  else
+    ssh-add "$key" || warn "Could not load the key into the agent"
+  fi
+}
+
+create_key() {
+  local label="$1" email="$2" key
+  key="$(key_path "$label")"
+  if [[ -e "$key" ]]; then
+    ok "Using the existing key $(tildify "$key")"
+    if [[ ! -e "$key.pub" ]]; then
+      if [[ "$DRY_RUN" == true ]]; then info "[dry-run] would recreate the missing $(tildify "$key.pub")"
+      else
+        local pub
+        pub="$(ssh-keygen -y -f "$key")" || die "Could not read $key to recreate its public key"
+        printf '%s\n' "$pub" >"$key.pub"
+      fi
+    fi
+    return 0
+  fi
+  [[ ! -e "$key.pub" ]] || die "$key.pub exists without its private key. Move it away first"
+  if [[ "$NO_PASSPHRASE" == true ]]; then
+    run ssh-keygen -q -t ed25519 -C "$email" -N "" -f "$key"
+  else
+    [[ "$DRY_RUN" == true ]] || has_tty || die "No terminal to type a passphrase in (or pass --no-passphrase)"
+    info "Choose a strong passphrase that is unique to this key. ssh-keygen asks for it, not this script."
+    run ssh-keygen -t ed25519 -C "$email" -f "$key"
+  fi
+}
+
+copy_to_clipboard() {
+  if is_mac; then pbcopy <"$1"
+  elif [[ -n "${WAYLAND_DISPLAY:-}" ]] && command -v wl-copy >/dev/null; then wl-copy <"$1" >/dev/null 2>&1
+  elif [[ -n "${DISPLAY:-}" ]] && command -v xclip >/dev/null; then xclip -selection clipboard <"$1" >/dev/null 2>&1
+  else return 1; fi
+}
+
+open_url() {
+  if is_mac; then open "$1"
+  elif [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v xdg-open >/dev/null; then xdg-open "$1" >/dev/null 2>&1
+  else return 1; fi
+}
+
+# github_login <label> <batch|interactive>: sets LOGIN, or LOGIN_ERROR.
+github_login() {
+  local out batch=no re='Hi ([^!]+)!'
+  if [[ "$2" == batch ]]; then batch=yes; fi
+  LOGIN=""; LOGIN_ERROR=""
+  # GitHub always exits 1 here, so only the greeting tells success.
+  out="$(ssh -o BatchMode="$batch" -o ConnectTimeout=10 -T "git@$1.github.com" 2>&1 </dev/null)" || true
+  if [[ "$out" =~ $re ]]; then LOGIN="${BASH_REMATCH[1]}"; return 0; fi
+  LOGIN_ERROR="$(printf '%s\n' "$out" | sed '/^[[:space:]]*$/d' | tail -1)"
+  return 1
+}
+
+record_login() {
+  local other
+  ok "GitHub greets $1.github.com as: $LOGIN"
+  git config -f "$(account_file "$1")" githubaccounts.login "$LOGIN"
+  for other in $(accounts); do
+    if [[ "$other" != "$1" && "$(account_get "$other" githubaccounts.login)" == "$LOGIN" ]]; then
+      warn "'$other' also logs in as $LOGIN. One of the keys was added to the wrong GitHub account"
+    fi
+  done
+}
+
+#--------------------------------------------------------------------------
+# Remote URLs
+#--------------------------------------------------------------------------
+redact() { printf '%s' "$1" | sed -E 's#//[^/@]*@#//***@#'; }
+
+url_host() {
+  local re='^(https?://|ssh://|git://)?([^/@]*@)?([^/:@]+)(:[0-9]+)?[:/]'
+  if [[ "$1" =~ $re ]]; then printf '%s' "${BASH_REMATCH[3]}"; fi
+}
+
+# parse_repo <OWNER/REPO or GitHub URL>: sets OWNER_REPO.
+parse_repo() {
+  local path="$1" host="" re='^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$'
+  if [[ "$path" == *:* ]]; then
+    host="$(url_host "$path")"
+    case "$host" in
+      github.com|*.github.com) ;;
+      ""|-*) return 1 ;;
+      # Perhaps an older alias, such as github-work.
+      *) [[ "$(ssh -G "$host" 2>/dev/null | awk '$1=="hostname" {print $2}')" == *github.com ]] || return 1 ;;
+    esac
+    path="$(printf '%s' "$path" | sed -E 's#^(https?|ssh|git)://##; s#^[^/@]*@##; s#^[^/:]+(:[0-9]+/|[:/])/?##')"
+  fi
+  path="${path%/}"; path="${path%.git}"
+  [[ "$path" =~ $re ]] || return 1
+  OWNER_REPO="$path"
+}
+
+# Print the account whose alias the URL uses, if any.
+account_of_url() {
+  local host label
+  host="$(url_host "$1")"
+  for label in $(accounts); do
+    if [[ "$host" == "$label.github.com" ]]; then printf '%s' "$label"; fi
+  done
+}
+
+#--------------------------------------------------------------------------
+# Commands
+#--------------------------------------------------------------------------
+cmd_add() {
+  local label="${1:-}" name email existed=false key file
+  [[ -n "$label" ]] || die "Which account? e.g. github-accounts add personal"
+  check_label "$label"
+  key="$(key_path "$label")"; file="$(account_file "$label")"
+
+  section "Account '$label'"
+  name="$OPT_NAME"; email="$OPT_EMAIL"
+  if [[ -z "$name" ]]; then
+    name="$(account_get "$label" user.name)"
+    ask name "Name for commits" "${name:-$(git config --global --get user.name || true)}"
+  fi
+  if [[ -z "$email" ]]; then ask email "Email for commits (verified on this GitHub account)" "$(account_get "$label" user.email)"; fi
+  [[ "$email" =~ ^[^[:space:]@]+@[^[:space:]@]+$ ]] || die "'$email' is not an email address"
+
+  # A choice made on an earlier run sticks.
+  if [[ "$(account_get "$label" githubaccounts.keychain)" == false ]]; then NO_KEYCHAIN=true; fi
+
+  section "SSH key"
+  if [[ ! -d "$SSH_DIR" ]]; then run mkdir -m 700 "$SSH_DIR"; fi
+  if [[ -e "$key" ]]; then existed=true; fi
+  create_key "$label" "$email"
+  if [[ -e "$key" ]]; then run chmod 600 "$key"; run chmod 644 "$key.pub"; fi
+
+  section "SSH and Git configuration"
+  if [[ "$DRY_RUN" != true ]]; then
+    (umask 077; mkdir -p "$DATA_DIR")
+    git config -f "$file" user.name "$name"
+    git config -f "$file" user.email "$email"
+    if [[ "$NO_KEYCHAIN" == true ]]; then git config -f "$file" githubaccounts.keychain false; fi
+  else
+    info "[dry-run] would record $name <$email> in $(tildify "$file")"
+  fi
+  ADDING="$label"
+  sync_ssh
+  sync_git_include "$label"
+  if git_follows_remote; then ok "Repositories with a $label.github.com remote commit as $email"
+  else info "Git is older than 2.36, so 'clone' and 'use' will set the identity in each repository"; fi
+  if [[ "$DRY_RUN" == true ]]; then info "Dry run: nothing was changed"; return 0; fi
+
+  section "SSH agent"
+  load_key "$label"
+
+  section "GitHub"
+  if [[ "$existed" == true ]]; then
+    local mode=interactive
+    if [[ "$ASSUME_YES" == true ]] || ! has_tty; then mode="batch"; fi
+    if github_login "$label" "$mode"; then record_login "$label"; return 0; fi
+    info "This key does not log in to GitHub yet: $LOGIN_ERROR"
+  fi
+  printf 'Public key for the %s account:\n\n%s\n\n' "$label" "$(cat "$key.pub")"
+  if copy_to_clipboard "$key.pub"; then ok "Copied it to the clipboard"; fi
+  echo "Add it at $KEYS_URL as an Authentication Key."
+  echo "First make sure the browser is signed in to your '$label' account."
+  if [[ "$ASSUME_YES" == true ]] || ! has_tty; then
+    info "Then check the login with: github-accounts status"
+    return 0
+  fi
+  if [[ "$NO_BROWSER" != true ]] && confirm "Open that page now?" y; then
+    open_url "$KEYS_URL" || info "Could not open a browser; use the address above"
+  fi
+  read -r -p "Press Enter once the key is added... " _ </dev/tty || true
+  echo "If ssh asks about GitHub's host key, compare the fingerprint with:"
+  echo "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints"
+  while ! github_login "$label" interactive; do
+    warn "Login failed: $LOGIN_ERROR"
+    if ! confirm "Try again?" y; then
+      info "Everything else is set up. Check later with: github-accounts status"
+      return 1
+    fi
+  done
+  record_login "$label"
+}
+
+cmd_status() {
+  local label key url
+  if [[ -z "$(accounts)" ]]; then info "No accounts yet. Start with: github-accounts add personal"; return 0; fi
+  for label in $(accounts); do
+    key="$(key_path "$label")"
+    section "$label"
+    printf '  alias     %s.github.com\n' "$label"
+    printf '  identity  %s <%s>\n' "$(account_get "$label" user.name)" "$(account_get "$label" user.email)"
+    if [[ -e "$key" && -e "$key.pub" ]]; then printf '  key       %s (%s)\n' "$(tildify "$key")" "$(fingerprint "$key.pub")"
+    else printf '  key       MISSING: %s\n' "$(tildify "$key")"; fi
+    if in_agent "$label"; then printf '  agent     loaded\n'; else printf '  agent     not loaded\n'; fi
+    if [[ "$OFFLINE" == true ]]; then printf '  GitHub    not checked\n'
+    elif github_login "$label" batch; then printf '  GitHub    logs in as %s\n' "$LOGIN"
+    else printf '  GitHub    LOGIN FAILED: %s\n' "$LOGIN_ERROR"; fi
+  done
+  if git rev-parse --git-dir >/dev/null 2>&1; then
+    section "This repository"
+    url="$(git config --get remote.origin.url || true)"
+    label="$(account_of_url "$url")"
+    printf '  origin    %s\n' "$(redact "${url:-none}")"
+    printf '  account   %s\n' "${label:-none of the above}"
+    printf '  commits   %s <%s>\n' "$(git config --get user.name || true)" "$(git config --get user.email || true)"
+  fi
+}
+
+cmd_clone() {
+  local label="${1:-}" repo="${2:-}" dir="${3:-}"
+  require_account "$label"
+  [[ -n "$repo" ]] || die "Which repository? e.g. github-accounts clone $label OWNER/REPO"
+  parse_repo "$repo" || die "'$(redact "$repo")' is not OWNER/REPO or a GitHub URL"
+  if [[ -z "$dir" ]]; then dir="${OWNER_REPO#*/}"; fi
+  run git clone -- "git@$label.github.com:$OWNER_REPO.git" "$dir"
+  if [[ "$DRY_RUN" == true ]]; then return 0; fi
+  cd -- "$dir"
+  check_repo_identity "$label"
+}
+
+cmd_use() {
+  local label="${1:-}" url new push
+  require_account "$label"
+  git rev-parse --git-dir >/dev/null 2>&1 || die "Not inside a Git repository"
+  url="$(git config --get-all "remote.$REMOTE.url" || true)"
+  [[ -n "$url" ]] || die "This repository has no remote '$REMOTE' (choose one with --remote)"
+  [[ "$url" != *$'\n'* ]] || die "Remote '$REMOTE' has several URLs; change it by hand with git remote set-url"
+  parse_repo "$url" || die "Remote '$REMOTE' is not a GitHub repository: $(redact "$url")"
+  new="git@$label.github.com:$OWNER_REPO.git"
+  if [[ "$url" == "$new" ]]; then ok "$REMOTE already uses $new"
+  else
+    run git remote set-url "$REMOTE" "$new"
+    ok "$REMOTE: $(redact "$url") -> $new"
+  fi
+  push="$(git config --get-all "remote.$REMOTE.pushurl" || true)"
+  if [[ -n "$push" ]]; then warn "$REMOTE pushes to a separate URL, left unchanged: $(redact "$push")"; fi
+  check_repo_identity "$label"
+}
+
+cmd_doctor() {
+  local label key mode resolved s url fp seen=" " logins=" "
+  section "This machine"
+  if git_follows_remote; then ok "$(git --version) can choose the identity from the remote"
+  else info "$(git --version) is older than 2.36: 'clone' and 'use' set the identity in each repository"; fi
+  if agent_running; then ok "SSH agent is running"; else problem "No SSH agent in this shell" "eval \"\$(ssh-agent -s)\""; fi
+  if [[ -n "${GIT_SSH_COMMAND:-}" || -n "$(git config --get core.sshCommand || true)" ]]; then
+    problem "GIT_SSH_COMMAND or core.sshCommand is set and may bypass the aliases" "git config --show-origin --get core.sshCommand; echo \"\$GIT_SSH_COMMAND\""
+  fi
+  if [[ -z "$(accounts)" ]]; then info "No accounts yet. Start with: github-accounts add personal"; return 0; fi
+  if [[ -d "$SSH_DIR" && "$(file_mode "$SSH_DIR")" != 700 ]]; then problem "~/.ssh is open to other users" "chmod 700 ~/.ssh"; fi
+  if include_ok; then ok "$(tildify "$SSH_CONFIG") includes the aliases"
+  else problem "$(tildify "$SSH_CONFIG") does not include the aliases above its first Host block" "github-accounts add $(accounts | head -1)"; fi
+  if [[ -f "$SSH_CONFIG" ]]; then
+    mode="$(file_mode "$SSH_CONFIG")"
+    if (( 8#$mode & 8#022 )); then problem "~/.ssh/config is writable by other users" "chmod 600 ~/.ssh/config"; fi
+  fi
+
+  for label in $(accounts); do
+    section "$label"
+    key="$(key_path "$label")"
+    if [[ ! -e "$key" ]]; then problem "Private key is missing: $(tildify "$key")" "github-accounts add $label"; continue; fi
+    mode="$(file_mode "$key")"
+    if (( 8#$mode & 8#077 )); then problem "Private key is readable by other users" "chmod 600 $(tildify "$key")"
+    else ok "Private key is protected"; fi
+    if ssh-keygen -y -P "" -f "$key" >/dev/null 2>&1; then info "The key has no passphrase. To add one: ssh-keygen -p -f $(tildify "$key")"; fi
+    if [[ ! -e "$key.pub" ]]; then problem "Public key is missing" "github-accounts add $label"
+    else
+      fp="$(fingerprint "$key.pub")"
+      if [[ "$seen" == *" $fp "* ]]; then problem "Another account uses the same key" "github-accounts remove $label --delete-keys, then add it again"; fi
+      seen="$seen$fp "
+    fi
+    resolved="$(ssh -G "$label.github.com" 2>/dev/null || true)"
+    s="$(printf '%s\n' "$resolved" | awk '$1=="identityfile" {print $2; exit}')"
+    case "$s" in "~/"*) s="$HOME/${s#\~/}" ;; esac
+    resolved=$'\n'"$resolved"$'\n'
+    if [[ "$s" == "$key" && "$resolved" == *$'\nhostname github.com\n'* && "$resolved" == *$'\nidentitiesonly yes\n'* ]]; then ok "$label.github.com uses this key"
+    else problem "$label.github.com does not resolve to github.com with this key" "github-accounts add $label; then inspect: ssh -G $label.github.com"; fi
+    while IFS= read -r s; do
+      if [[ -z "$(git config --global --get "$s.path" || true)" ]]; then problem "Git identity rule is missing" "github-accounts add $label"; break; fi
+    done < <(include_sections "$label")
+    if [[ "$OFFLINE" == true ]]; then continue; fi
+    if ! github_login "$label" batch; then
+      problem "GitHub login failed: $LOGIN_ERROR" "ssh -vT git@$label.github.com"
+    elif s="$(account_get "$label" githubaccounts.login)"; [[ -n "$s" && "$s" != "$LOGIN" ]]; then
+      problem "GitHub login is $LOGIN, but it was $s when set up" "https://github.com/settings/keys in both accounts"
+    elif [[ "$logins" == *" $LOGIN "* ]]; then
+      problem "Another account also logs in as $LOGIN" "add each public key to its own account: https://github.com/settings/keys"
+    else ok "GitHub logs in as $LOGIN"; fi
+    logins="$logins$LOGIN "
+  done
+
+  url=""
+  if git rev-parse --git-dir >/dev/null 2>&1; then url="$(git config --get remote.origin.url || true)"; fi
+  if [[ -n "$url" ]]; then
+    section "This repository"
+    label="$(account_of_url "$url")"
+    if [[ -z "$label" ]]; then info "origin does not use an account alias: $(redact "$url")"
+    elif [[ "$(git config --get user.email || true)" == "$(account_get "$label" user.email)" ]]; then ok "origin and commit email both belong to '$label'"
+    else problem "origin uses '$label', but commits use '$(git config --get user.email || true)'" "github-accounts use $label"; fi
+  fi
+
+  echo
+  if [[ $PROBLEMS -gt 0 ]]; then echo "$PROBLEMS problem(s) found."; return 1; fi
+  ok "No problems found"
+}
+
+cmd_remove() {
+  local label="${1:-}" key file reply=""
+  require_account "$label"
+  key="$(key_path "$label")"; file="$(account_file "$label")"
+  confirm "Remove the SSH alias and Git identity for '$label'? Repositories using $label.github.com will stop working" n || die "Nothing removed"
+
+  # Keys cannot be recovered, so --yes alone never deletes them.
+  if [[ -e "$key" || -e "$key.pub" ]]; then
+    if [[ "$ASSUME_YES" != true && "$DRY_RUN" != true ]] && has_tty; then
+      echo "The key pair $(tildify "$key") can also be deleted. This cannot be undone."
+      read -r -p "Type '$label' to delete it, or press Enter to keep it: " reply </dev/tty || true
+      if [[ "$reply" == "$label" ]]; then DELETE_KEYS=true; else DELETE_KEYS=false; fi
+    fi
+  fi
+
+  if [[ -e "$key.pub" ]] && in_agent "$label"; then run ssh-add -d "$key" || true; fi
+  remove_git_include "$label"
+  backup "$file"
+  run rm -f "$file"
+  REMOVING="$label"
+  sync_ssh
+  if [[ "$DELETE_KEYS" == true ]]; then
+    # Also forgets a passphrase saved in Keychain.
+    if is_mac && [[ -e "$key" ]]; then run "$(ssh_add_bin)" --apple-use-keychain -d "$key" >/dev/null 2>&1 || true; fi
+    run rm -f "$key" "$key.pub"
+    if [[ "$DRY_RUN" != true ]]; then ok "Deleted the key pair"; fi
+  else
+    info "Kept the key pair $(tildify "$key")"
+  fi
+  if [[ "$DRY_RUN" == true ]]; then info "Dry run: nothing was changed"; return 0; fi
+  ok "Removed '$label'"
+  info "If you no longer need the key, also remove it from GitHub: https://github.com/settings/keys"
+}
+
+usage() {
+  cat <<EOF
+github-accounts $VERSION - use several GitHub accounts over SSH on one machine
+
+Usage: github-accounts COMMAND [options]
+
+Commands
+  add LABEL                    set up an account, e.g. add personal; safe to re-run
+  status                       show each account and who GitHub says it is
+  clone LABEL OWNER/REPO [DIR] clone with an account (also takes a GitHub URL)
+  use LABEL                    switch the current repository to an account
+  doctor                       check the setup and suggest fixes
+  remove LABEL                 remove an account's configuration
+
+Options
+  --name NAME, --email EMAIL   add: commit identity (asked for if missing)
+  --no-passphrase              add: create the key without a passphrase
+  --no-keychain                add: do not store the passphrase in macOS Keychain
+  --no-browser                 add: do not offer to open GitHub
+  --remote NAME                use: remote to change (default: origin)
+  --offline                    status, doctor: do not contact GitHub
+  --delete-keys                remove: with --yes, also delete the key pair
+  --yes                        accept confirmations, never prompt
+  --dry-run                    add, clone, use, remove: show changes, make none
+  --help, --version
+
+LABEL becomes the SSH alias LABEL.github.com.
+EOF
+}
+
+main() {
+  local cmd="" a="" b="" c="" n=0 tool
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --name|--email|--remote)
+        [[ -n "${2:-}" ]] || die "$1 needs a value"
+        case "$1" in --name) OPT_NAME="$2" ;; --email) OPT_EMAIL="$2" ;; --remote) REMOTE="$2" ;; esac
+        shift ;;
+      --no-passphrase) NO_PASSPHRASE=true ;;
+      --no-keychain)   NO_KEYCHAIN=true ;;
+      --no-browser)    NO_BROWSER=true ;;
+      --offline)       OFFLINE=true ;;
+      --delete-keys)   DELETE_KEYS=true ;;
+      --yes|-y)        ASSUME_YES=true ;;
+      --dry-run)       DRY_RUN=true ;;
+      --help|-h)       usage; return 0 ;;
+      --version)       echo "$VERSION"; return 0 ;;
+      -*)              die "Unknown option '$1' (see --help)" ;;
+      *) n=$((n + 1))
+         case $n in 1) cmd="$1" ;; 2) a="$1" ;; 3) b="$1" ;; 4) c="$1" ;; *) die "Too many arguments" ;; esac ;;
+    esac
+    shift
+  done
+  if [[ -z "$cmd" ]]; then usage; return 0; fi
+  case "$cmd" in
+    status|doctor)  [[ $n -le 1 ]] || die "'$cmd' takes no arguments" ;;
+    add|use|remove) [[ $n -le 2 ]] || die "'$cmd' takes one account label" ;;
+  esac
+  [[ "$(id -u)" -ne 0 || -n "${GITHUB_ACCOUNTS_ALLOW_ROOT:-}" ]] || die "Run this as your own user, not root"
+  for tool in git ssh ssh-add ssh-keygen; do command -v "$tool" >/dev/null || die "'$tool' is not installed"; done
+  case "$cmd" in
+    add)    cmd_add "$a" ;;
+    status) cmd_status ;;
+    clone)  cmd_clone "$a" "$b" "$c" ;;
+    use)    cmd_use "$a" ;;
+    doctor) cmd_doctor ;;
+    remove) cmd_remove "$a" ;;
+    *)      die "Unknown command '$cmd' (see --help)" ;;
+  esac
+}
+
+main "$@"
