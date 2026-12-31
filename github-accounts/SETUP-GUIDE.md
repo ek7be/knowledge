@@ -9,7 +9,7 @@ Linux machine:
 Each account gets its own Ed25519 SSH key, passphrase, and SSH alias,
 plus a matching Git commit identity.
 
-**Prefer a script?** [`github-accounts`](github-accounts/README.md)
+**Prefer a script?** [`github-accounts`](README.md)
 automates these steps, using the same key names and aliases:
 `github-accounts add personal`, then `github-accounts add work`. It also
 picks up keys you already created with this guide. The sections below
@@ -96,7 +96,7 @@ Sign in to your **personal** GitHub account and add that public key at:
 
 <https://github.com/settings/ssh/new>
 
-Use a recognizable title, such as `Linux laptop - personal`, and select
+Use a recognizable title, such as `My laptop - personal`, and select
 **Authentication Key**.
 
 Then print the work public key:
@@ -106,7 +106,7 @@ cat ~/.ssh/id_ed25519_github_work.pub
 ```
 
 Sign in to your **work** GitHub account and add that public key in the
-same place. Use a title such as `Linux laptop - work`.
+same place. Use a title such as `My laptop - work`.
 
 Make sure each public key is added to the correct account. GitHub does
 not allow the same SSH authentication key to be added to multiple
@@ -176,13 +176,13 @@ chmod 644 ~/.ssh/id_ed25519_github_work.pub
 
 `AddKeysToAgent yes` asks SSH to add the key to an available agent when
 the key is first used. It does not start an agent or guarantee that the
-agent will persist between login sessions; that depends on your Linux
-desktop/session configuration.
+agent will persist between login sessions. macOS always provides an
+agent; on Linux it depends on your desktop/session configuration.
 
 ## 5. Load the keys into an SSH agent
 
-If an SSH agent is already running in your desktop session, you usually
-do not need to start another one. Check whether the agent environment
+If an SSH agent is already running in your desktop session, as it always
+is on macOS, you do not need to start another one. Check whether the agent environment
 variable is set:
 
 ```bash
@@ -250,10 +250,11 @@ agent, not just these GitHub keys. Other SSH connections that rely on
 keys in that agent may be affected.
 
 **Agent behavior:** an agent caches unlocked keys while it is running.
-Whether the keys remain available after logging out or restarting
-depends on your desktop environment and agent configuration. Avoid
-starting multiple agents unnecessarily; use the agent already provided
-by your Linux session when possible.
+On macOS, ssh reloads them from Keychain when needed if you followed the
+macOS steps above. On Linux, whether they remain available after logging
+out or restarting depends on your desktop environment and agent
+configuration. Avoid starting multiple agents unnecessarily; use the
+agent already provided by your session when possible.
 
 ## 6. Test both GitHub accounts
 
@@ -367,14 +368,57 @@ The email used for commits should be an email address verified on the
 corresponding GitHub account, or an appropriate GitHub-provided
 `noreply` address if you prefer to keep your email private.
 
-## 9. Optional: Automatically select the Git identity by directory
+## 9. Optional: Select the Git identity automatically
 
-If you keep personal and work repositories in separate directories, Git
-can select the appropriate commit identity automatically. This reduces
-the chance of making a work commit with your personal email, or vice
-versa.
+Instead of setting the identity in every repository, Git can choose it
+for you. This reduces the chance of making a work commit with your
+personal email, or vice versa. It is optional: setting the identity
+manually, as described in Section 8, is also perfectly valid.
 
-For example, organize your repositories like this:
+First, create one file per identity.
+
+`~/.gitconfig-personal`:
+
+```ini
+[user]
+    name = Your Name
+    email = personal@example.com
+```
+
+`~/.gitconfig-work`:
+
+```ini
+[user]
+    name = Your Name
+    email = work@company.com
+```
+
+Then choose **one** of the two methods below and add its rules at the end
+of your global `~/.gitconfig`. When several values apply, the last one
+wins, so the rules must come after any `[user]` section.
+
+### By remote URL (recommended)
+
+The identity follows the SSH alias, so it is right wherever the
+repository is stored. This needs Git 2.36 or later (check with
+`git --version`); older versions ignore these rules without a warning.
+The `github-accounts` script uses this method.
+
+```ini
+[includeIf "hasconfig:remote.*.url:git@personal.github.com:*/**"]
+    path = ~/.gitconfig-personal
+
+[includeIf "hasconfig:remote.*.url:git@work.github.com:*/**"]
+    path = ~/.gitconfig-work
+```
+
+A new repository has no remote yet, so add the remote before the first
+commit.
+
+### By directory
+
+This works with older Git versions, and in repositories without a
+remote, if you keep personal and work repositories apart:
 
 ```text
 ~/Projects/
@@ -386,8 +430,6 @@ For example, organize your repositories like this:
         company-project-two/
 ```
 
-Edit your global `~/.gitconfig` file and add:
-
 ```ini
 [includeIf "gitdir:~/Projects/Personal/"]
     path = ~/.gitconfig-personal
@@ -396,58 +438,20 @@ Edit your global `~/.gitconfig` file and add:
     path = ~/.gitconfig-work
 ```
 
-Create `~/.gitconfig-personal`:
+The patterns match repositories stored anywhere inside those
+directories. Adjust the paths if you use a different layout, and match
+the upper and lower case of the directory names exactly.
 
-```ini
-[user]
-    name = Your Name
-    email = personal@example.com
-```
+### Check the result
 
-Create `~/.gitconfig-work`:
-
-```ini
-[user]
-    name = Your Name
-    email = work@company.com
-```
-
-The directory patterns above match repositories stored inside the
-respective directories, including their subdirectories. Adjust the paths
-if you use a different directory layout. Matching is case-sensitive on
-typical Linux filesystems.
-
-**Precedence note:** repository-local settings (`git config --local`)
-take precedence over values supplied by these included files. If a
-repository has an old local `user.email` value, that value will continue
-to override the conditional identity. Check the effective configuration
-with:
+Repository-local settings (`git config --local`) take precedence over
+both methods. If a repository has an old local `user.email` value, that
+value will continue to override the automatic identity. Inside a
+repository, check the effective configuration with:
 
 ```bash
 git config --show-origin --get-regexp 'user\.(name|email)'
 ```
-
-### Alternative: select by remote URL
-
-With Git 2.36 or later, the identity can follow the SSH alias instead of
-the directory, so it is right wherever the repository is stored. This is
-what the `github-accounts` script sets up. In `~/.gitconfig`, use these
-instead of the `gitdir` rules:
-
-```ini
-[includeIf "hasconfig:remote.*.url:git@personal.github.com:*/**"]
-    path = ~/.gitconfig-personal
-
-[includeIf "hasconfig:remote.*.url:git@work.github.com:*/**"]
-    path = ~/.gitconfig-work
-```
-
-A new repository has no remote yet, so add the remote before the first
-commit. Check your version with `git --version`; older versions ignore
-these rules without a warning.
-
-This section is optional. Setting the identity manually in each
-repository, as described in Section 8, is also perfectly valid.
 
 ## 10. Quick verification checklist
 

@@ -3,8 +3,8 @@
 Use several GitHub accounts over SSH on one macOS or Linux machine. Each
 account gets its own key, an SSH alias (`work.github.com`), and a commit
 identity that follows the alias. This automates
-[github-ssh-two-accounts.md](../github-ssh-two-accounts.md), which explains
-the steps in detail.
+[SETUP-GUIDE.md](SETUP-GUIDE.md), which explains the steps in detail and how
+to do them by hand.
 
 ## Quick start
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # github-accounts - use several GitHub accounts over SSH on one machine.
-# Automates ../github-ssh-two-accounts.md on macOS and Linux. See README.md.
+# Automates SETUP-GUIDE.md on macOS and Linux. See README.md.
 #
 # Must keep working on Bash 3.2, which is what macOS ships.
 # shellcheck disable=SC2088  # literal tildes: shown to people or expanded by ssh
