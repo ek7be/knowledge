@@ -6,11 +6,25 @@ machine:
 - **Personal** account
 - **Work** account
 
-Each account gets its own Ed25519 SSH key, passphrase, SSH alias, and
-Git commit identity.
+Each account gets its own Ed25519 SSH key, passphrase, and SSH alias,
+plus a matching Git commit identity.
 
-The setup keeps authentication separate from commit identity, so you can
-use the correct GitHub account and author information for each
+### GitHub account vs. Git commit identity
+
+These are two separate things, and each is configured on its own:
+
+| | GitHub account | Git commit identity |
+|---|---|---|
+| What it is | Your login on github.com | A name and email stored in each commit |
+| Question it answers | Who is connecting, and what may they access? | Who is recorded as the author? |
+| Used when | You clone, fetch, or push | You commit, even offline |
+| Selected by | The SSH key, through the alias in the remote URL | `user.name` and `user.email` in Git config |
+| Configured in | Sections 2–7 | Sections 8–9 |
+
+Git does not check that the two match. For example, you can push with
+your work account while your commits still carry your personal email.
+GitHub accepts the push, but links those commits to whichever account
+the email belongs to. To avoid such mix-ups, set both for each
 repository.
 
 ## 1. Check your existing SSH directory
